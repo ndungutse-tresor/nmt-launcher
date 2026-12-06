@@ -1,0 +1,352 @@
+package com.nmt.nmt_launcher
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.StatFs
+import android.os.SystemClock
+import android.provider.ContactsContract
+import android.provider.Settings
+import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.util.Calendar
+import java.util.concurrent.Executors
+
+/**
+ * NMT Launcher — native side.
+ * Everything Android-specific (listing apps, launching, settings, USSD, usage stats…)
+ * lives here and is exposed to Flutter over the "nmt/launcher" method channel.
+ */
+class MainActivity : FlutterFragmentActivity() {
+
+    private val channelName = "nmt/launcher"
+    private var channel: MethodChannel? = null
+    private val executor = Executors.newFixedThreadPool(2)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var packageReceiver: BroadcastReceiver? = null
+    private var pendingPermission: MethodChannel.Result? = null
+
+    // Transparent Flutter view so the real phone wallpaper can show behind the launcher.
+    override fun getBackgroundMode(): BackgroundMode = BackgroundMode.transparent
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        channel = ch
+        ch.setMethodCallHandler { call, result ->
+            try {
+                val pkg = call.argument<String>("package") ?: ""
+                when (call.method) {
+                    "getApps" -> executor.execute {
+                        val apps = try { loadApps() } catch (e: Exception) { emptyList<Map<String, Any?>>() }
+                        mainHandler.post { result.success(apps) }
+                    }
+                    "launch" -> result.success(launchApp(pkg))
+                    "appInfo" -> result.success(startSafe(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))))
+                    "uninstall" -> result.success(startSafe(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))))
+                    "openUrl" -> result.success(startSafe(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url") ?: ""))))
+                    "openSettings" -> {
+                        val action = call.argument<String>("action") ?: Settings.ACTION_SETTINGS
+                        result.success(startSafe(Intent(action)) || startSafe(Intent(Settings.ACTION_SETTINGS)))
+                    }
+                    "openHomeSettings" -> result.success(
+                        startSafe(Intent(Settings.ACTION_HOME_SETTINGS)) || startSafe(Intent(Settings.ACTION_SETTINGS))
+                    )
+                    "dial" -> result.success(dial(call.argument<String>("code") ?: ""))
+                    "expandNotifications" -> result.success(expandNotifications())
+                    "lockScreen" -> result.success(NmtAccessibilityService.lock())
+                    "accessibilityOn" -> result.success(NmtAccessibilityService.isOn())
+                    "isDefaultLauncher" -> result.success(isDefaultLauncher())
+                    "hasUsageAccess" -> result.success(hasUsageAccess())
+                    "usageToday" -> executor.execute {
+                        val u = try { usageToday() } catch (e: Exception) { emptyMap<String, Long>() }
+                        mainHandler.post { result.success(u) }
+                    }
+                    "deviceInfo" -> result.success(deviceInfo())
+                    "battery" -> result.success(mapOf("level" to batteryLevel(), "charging" to isCharging()))
+                    "searchContacts" -> {
+                        val q = call.argument<String>("query") ?: ""
+                        executor.execute {
+                            val r = try { searchContacts(q) } catch (e: Exception) { emptyList<Map<String, String>>() }
+                            mainHandler.post { result.success(r) }
+                        }
+                    }
+                    "hasPermission" -> result.success(hasPermission(permissionFor(call.argument<String>("name"))))
+                    "requestPermission" -> {
+                        val p = permissionFor(call.argument<String>("name"))
+                        if (p == null || Build.VERSION.SDK_INT < 23 || hasPermission(p)) {
+                            result.success(hasPermission(p))
+                        } else {
+                            pendingPermission?.success(false)
+                            pendingPermission = result
+                            requestPermissions(arrayOf(p), PERMISSION_CODE)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) {
+                result.error("NMT_ERROR", e.message, null)
+            }
+        }
+        registerPackageReceiver()
+    }
+
+    // ---------- Apps ----------
+
+    private fun loadApps(): List<Map<String, Any?>> {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val list = pm.queryIntentActivities(intent, 0)
+        val seen = HashSet<String>()
+        val out = ArrayList<Map<String, Any?>>()
+        for (ri in list) {
+            val pkg = ri.activityInfo.packageName
+            if (pkg == packageName || !seen.add(pkg)) continue
+            val label = ri.loadLabel(pm).toString()
+            val icon = try { drawableToPng(ri.loadIcon(pm), 128) } catch (e: Exception) { null }
+            val system = (ri.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            out.add(mapOf("name" to label, "package" to pkg, "icon" to icon, "system" to system))
+        }
+        return out
+    }
+
+    private fun drawableToPng(d: Drawable, size: Int): ByteArray {
+        val bmp: Bitmap = if (d is BitmapDrawable && d.bitmap != null) {
+            Bitmap.createScaledBitmap(d.bitmap, size, size, true)
+        } else {
+            val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            d.setBounds(0, 0, size, size)
+            d.draw(c)
+            b
+        }
+        val stream = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        return stream.toByteArray()
+    }
+
+    private fun launchApp(pkg: String): Boolean {
+        val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        return startSafe(i)
+    }
+
+    private fun startSafe(i: Intent): Boolean = try {
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(i)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun registerPackageReceiver() {
+        if (packageReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                channel?.invokeMethod("appsChanged", null)
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(r, f, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(r, f)
+        }
+        packageReceiver = r
+    }
+
+    // Home button pressed while the launcher is already open -> tell Flutter to close menus.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (Intent.ACTION_MAIN == intent.action) {
+            channel?.invokeMethod("homePressed", null)
+        }
+    }
+
+    override fun onDestroy() {
+        packageReceiver?.let {
+            try { unregisterReceiver(it) } catch (e: Exception) { }
+        }
+        packageReceiver = null
+        super.onDestroy()
+    }
+
+    // ---------- System ----------
+
+    private fun dial(code: String): Boolean {
+        if (code.isBlank()) return false
+        val uri = Uri.parse("tel:" + Uri.encode(code))
+        val canCall = Build.VERSION.SDK_INT < 23 ||
+            checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        if (canCall && startSafe(Intent(Intent.ACTION_CALL, uri))) return true
+        return startSafe(Intent(Intent.ACTION_DIAL, uri))
+    }
+
+    @Suppress("WrongConstant")
+    private fun expandNotifications(): Boolean = try {
+        val sbs = getSystemService("statusbar")
+        val cls = Class.forName("android.app.StatusBarManager")
+        cls.getMethod("expandNotificationsPanel").invoke(sbs)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun isDefaultLauncher(): Boolean {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val ri = packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)
+        return ri?.activityInfo?.packageName == packageName
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hasUsageAccess(): Boolean {
+        val ops = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= 29) {
+            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        } else {
+            ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** Foreground time per app since midnight, in milliseconds. */
+    @Suppress("DEPRECATION")
+    private fun usageToday(): Map<String, Long> {
+        if (Build.VERSION.SDK_INT < 22 || !hasUsageAccess()) return emptyMap()
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val cal = Calendar.getInstance()
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        val start = cal.timeInMillis
+        val now = System.currentTimeMillis()
+        val events = usm.queryEvents(start, now)
+        val ev = UsageEvents.Event()
+        val openSince = HashMap<String, Long>()
+        val out = HashMap<String, Long>()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(ev)
+            val p = ev.packageName ?: continue
+            when (ev.eventType) {
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> openSince[p] = ev.timeStamp
+                UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                    val s = openSince.remove(p)
+                    if (s != null) out[p] = (out[p] ?: 0L) + (ev.timeStamp - s)
+                }
+            }
+        }
+        for ((p, s) in openSince) out[p] = (out[p] ?: 0L) + (now - s)
+        return out
+    }
+
+    private fun deviceInfo(): Map<String, Any?> {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        val st = StatFs(Environment.getDataDirectory().path)
+        return mapOf(
+            "manufacturer" to Build.MANUFACTURER,
+            "model" to Build.MODEL,
+            "android" to Build.VERSION.RELEASE,
+            "sdk" to Build.VERSION.SDK_INT,
+            "totalRam" to mi.totalMem,
+            "availRam" to mi.availMem,
+            "totalStorage" to st.totalBytes,
+            "freeStorage" to st.availableBytes,
+            "uptime" to SystemClock.elapsedRealtime(),
+            "battery" to batteryLevel(),
+            "charging" to isCharging(),
+            "cpu" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),
+            "cores" to Runtime.getRuntime().availableProcessors()
+        )
+    }
+
+    private fun batteryLevel(): Int = try {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    } catch (e: Exception) {
+        -1
+    }
+
+    private fun isCharging(): Boolean {
+        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+        val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+    }
+
+    // ---------- Contacts & permissions ----------
+
+    private fun permissionFor(name: String?): String? = when (name) {
+        "contacts" -> Manifest.permission.READ_CONTACTS
+        "phone" -> Manifest.permission.CALL_PHONE
+        else -> null
+    }
+
+    private fun hasPermission(p: String?): Boolean {
+        if (p == null) return false
+        if (Build.VERSION.SDK_INT < 23) return true
+        return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun searchContacts(q: String): List<Map<String, String>>? {
+        if (!hasPermission(Manifest.permission.READ_CONTACTS)) return null
+        val out = ArrayList<Map<String, String>>()
+        if (q.isBlank()) return out
+        val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val projection = arrayOf("display_name", "data1")
+        val cursor = contentResolver.query(uri, projection, "display_name LIKE ?", arrayOf("%$q%"), "display_name ASC")
+        cursor?.use { c ->
+            val seen = HashSet<String>()
+            while (c.moveToNext() && out.size < 6) {
+                val name = c.getString(0) ?: continue
+                val number = c.getString(1) ?: continue
+                if (seen.add(name + number.replace(" ", ""))) {
+                    out.add(mapOf("name" to name, "number" to number))
+                }
+            }
+        }
+        return out
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PERMISSION_CODE) {
+            val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingPermission?.success(ok)
+            pendingPermission = null
+        }
+    }
+
+    companion object {
+        private const val PERMISSION_CODE = 4077
+    }
+}
