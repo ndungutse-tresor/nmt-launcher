@@ -55,14 +55,14 @@ flutter build apk --release
 
 Easiest: run `build.bat` (Windows) or `bash build.sh` (Linux/Kali) — they run the exact commands above.
 
-Needs Flutter **3.22 or newer** and **Java 17** (`flutter doctor` shows both).
+Needs Flutter **3.22 or newer** and **Java 21** (`flutter doctor` shows both). Java 17 can crash Android lint on new Flutter versions.
 
 ## Troubleshooting (errors you might see)
 
 | Error | Fix |
 |---|---|
 | `ClassNotFoundException: com.example.nmt_launcher.MainActivity` or two MainActivity files | You ran `flutter create` without the flags. Delete `android/app/build.gradle*` and `android/app/src/main/kotlin/com/example`, then run the command exactly as above. |
-| `Android Gradle plugin requires Java 17` | Install JDK 17 and run `flutter config --jdk-dir <path-to-jdk17>`. |
+| `Android Gradle plugin requires Java 17` or `lintVitalAnalyzeRelease … List.removeLast()` | Install JDK 21 and run `flutter config --jdk-dir <path-to-jdk21>`. |
 | `The method 'PopScope' isn't defined` / `switch expression` errors | Flutter is too old → `flutter upgrade`. |
 | `minSdkVersion 21 cannot be smaller than version 24` | In `android/app/build.gradle(.kts)` set `minSdk = 24`. |
 | `Could not resolve all dependencies` / timeouts | Network problem during Gradle download → run the build again. |

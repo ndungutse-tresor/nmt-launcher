@@ -8,7 +8,6 @@ import '../../core/state.dart';
 import '../../widgets/app_actions.dart';
 import '../../widgets/common.dart';
 import '../../widgets/extras.dart';
-import '../focus_screen.dart';
 import '../routes.dart';
 
 const _green = Color(0xFF4ADE80);
