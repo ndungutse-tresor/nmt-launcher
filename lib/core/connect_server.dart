@@ -367,7 +367,8 @@ class ConnectServer extends ChangeNotifier {
     final f = File('$dir/$name');
     try {
       final sink = f.openWrite();
-      await req.pipe(sink);
+      await sink.addStream(req);
+      await sink.close();
     } catch (e) {
       res.statusCode = 500;
       return _json(res, {'error': 'Could not save: $e'});
