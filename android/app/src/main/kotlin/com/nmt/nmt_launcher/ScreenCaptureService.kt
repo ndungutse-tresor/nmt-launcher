@@ -12,6 +12,9 @@ import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -19,45 +22,54 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
+import android.view.Surface
 import java.io.ByteArrayOutputStream
 
 /**
- * Captures the screen with MediaProjection and keeps the latest frame as a JPEG
- * in [latestJpeg]. The Dart web server pulls that frame and streams it to the PC
- * as MJPEG. Runs as a foreground service (required for screen capture).
+ * Captures the screen with MediaProjection.
+ *  - JPEG mode: keeps the latest frame in [latestJpeg] (served as MJPEG).
+ *  - H.264 mode: encodes with MediaCodec and pushes Annex-B packets through
+ *    [onPacket] (streamed over a WebSocket, decoded with WebCodecs on the PC).
+ * Runs as a foreground service, which screen capture requires.
  */
 class ScreenCaptureService : Service() {
 
     private var projection: MediaProjection? = null
     private var vdisplay: VirtualDisplay? = null
     private var reader: ImageReader? = null
+    private var codec: MediaCodec? = null
+    private var inputSurface: Surface? = null
+    private var encThread: Thread? = null
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var outW = 0
     private var outH = 0
     private var lastTs = 0L
+    private var h264 = false
 
     companion object {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
+        const val EXTRA_H264 = "h264"
         private const val CHANNEL = "nmt_screen"
         private const val NOTIF_ID = 7788
-        private const val MAX_DIM = 820       // cap the long side to save bandwidth
-        private const val QUALITY = 45        // JPEG quality
-        private const val MIN_INTERVAL = 110L // ms between encoded frames (~9 fps)
+        private const val MAX_DIM = 900
+        private const val QUALITY = 45
+        private const val MIN_INTERVAL = 110L
 
-        @Volatile
-        var running: Boolean = false
-            private set
+        @Volatile var running: Boolean = false; private set
+        @Volatile var latestJpeg: ByteArray? = null; private set
 
-        @Volatile
-        var latestJpeg: ByteArray? = null
-            private set
+        /** Set by MainActivity to forward H.264 packets to the EventChannel. */
+        @Volatile var onPacket: ((ByteArray, Boolean) -> Unit)? = null
 
-        fun start(ctx: Context, resultCode: Int, data: Intent) {
+        @Volatile private var csd: ByteArray? = null
+
+        fun start(ctx: Context, resultCode: Int, data: Intent, useH264: Boolean) {
             val i = Intent(ctx, ScreenCaptureService::class.java)
                 .putExtra(EXTRA_CODE, resultCode)
                 .putExtra(EXTRA_DATA, data)
+                .putExtra(EXTRA_H264, useH264)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
@@ -69,23 +81,17 @@ class ScreenCaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        if (intent == null) { stopSelf(); return START_NOT_STICKY }
         startInForeground()
         val code = intent.getIntExtra(EXTRA_CODE, 0)
+        h264 = intent.getBooleanExtra(EXTRA_H264, false)
         @Suppress("DEPRECATION")
         val data: Intent? = intent.getParcelableExtra(EXTRA_DATA)
-        if (code == 0 || data == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        if (code == 0 || data == null) { stopSelf(); return START_NOT_STICKY }
         try {
             beginCapture(code, data)
         } catch (e: Exception) {
-            cleanup()
-            stopSelf()
+            cleanup(); stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -128,22 +134,26 @@ class ScreenCaptureService : Service() {
         val mp = mpm.getMediaProjection(resultCode, data) ?: throw IllegalStateException("no projection")
         projection = mp
         mp.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() {
-                cleanup()
-                stopSelf()
-            }
+            override fun onStop() { cleanup(); stopSelf() }
         }, handler)
 
-        reader = ImageReader.newInstance(outW, outH, PixelFormat.RGBA_8888, 2)
-        reader!!.setOnImageAvailableListener({ r -> onFrame(r) }, handler)
+        val surface: Surface = if (h264) setupEncoder() else setupReader()
 
         vdisplay = mp.createVirtualDisplay(
-            "nmt-connect",
-            outW, outH, dpi,
+            "nmt-connect", outW, outH, dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader!!.surface, null, handler)
+            surface, null, handler)
 
         running = true
+    }
+
+    // ---------- JPEG ----------
+
+    private fun setupReader(): Surface {
+        val r = ImageReader.newInstance(outW, outH, PixelFormat.RGBA_8888, 2)
+        r.setOnImageAvailableListener({ rr -> onFrame(rr) }, handler)
+        reader = r
+        return r.surface
     }
 
     private fun onFrame(r: ImageReader) {
@@ -162,32 +172,90 @@ class ScreenCaptureService : Service() {
             bmp.copyPixelsFromBuffer(buffer)
             if (bmpW > outW) {
                 val cropped = Bitmap.createBitmap(bmp, 0, 0, outW, outH)
-                bmp.recycle()
-                bmp = cropped
+                bmp.recycle(); bmp = cropped
             }
             val baos = ByteArrayOutputStream()
             bmp.compress(Bitmap.CompressFormat.JPEG, QUALITY, baos)
             bmp.recycle()
             latestJpeg = baos.toByteArray()
         } catch (e: Exception) {
-            // skip this frame
         } finally {
             image.close()
+        }
+    }
+
+    // ---------- H.264 ----------
+
+    private fun setupEncoder(): Surface {
+        csd = null
+        val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outW, outH)
+        fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+        val bitrate = (outW * outH * 4).coerceIn(1_500_000, 6_000_000)
+        fmt.setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+        fmt.setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+        fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        if (Build.VERSION.SDK_INT >= 21) {
+            fmt.setInteger(MediaFormat.KEY_PROFILE,
+                MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+        }
+        val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        c.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        inputSurface = c.createInputSurface()
+        c.start()
+        codec = c
+        encThread = Thread { drainEncoder() }.also { it.start() }
+        return inputSurface!!
+    }
+
+    private fun drainEncoder() {
+        val c = codec ?: return
+        val info = MediaCodec.BufferInfo()
+        while (running && h264) {
+            try {
+                val idx = c.dequeueOutputBuffer(info, 20000)
+                if (idx >= 0) {
+                    val buf = c.getOutputBuffer(idx)
+                    if (buf != null && info.size > 0) {
+                        buf.position(info.offset)
+                        buf.limit(info.offset + info.size)
+                        val bytes = ByteArray(info.size)
+                        buf.get(bytes)
+                        val isConfig =
+                            (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (isConfig) {
+                            csd = bytes
+                        } else {
+                            val key = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                            val out = if (key && csd != null) csd!! + bytes else bytes
+                            onPacket?.invoke(out, key)
+                        }
+                    }
+                    c.releaseOutputBuffer(idx, false)
+                }
+            } catch (e: Exception) {
+                break
+            }
         }
     }
 
     private fun cleanup() {
         running = false
         latestJpeg = null
+        csd = null
         try { vdisplay?.release() } catch (_: Exception) {}
         try { reader?.close() } catch (_: Exception) {}
+        try {
+            codec?.stop()
+            codec?.release()
+        } catch (_: Exception) {}
+        try { inputSurface?.release() } catch (_: Exception) {}
         try { projection?.stop() } catch (_: Exception) {}
-        vdisplay = null
-        reader = null
-        projection = null
+        vdisplay = null; reader = null; codec = null; inputSurface = null; projection = null
+        try { encThread?.join(300) } catch (_: Exception) {}
+        encThread = null
         try { thread?.quitSafely() } catch (_: Exception) {}
-        thread = null
-        handler = null
+        thread = null; handler = null
     }
 
     override fun onDestroy() {

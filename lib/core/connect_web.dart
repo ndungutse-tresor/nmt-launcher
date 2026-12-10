@@ -56,7 +56,7 @@ const String connectHtml = r'''<!doctype html>
   .warn{background:#2a2033;border:1px solid #4a3a5a;color:#d9c9ef;border-radius:10px;padding:10px 12px;font-size:13px;margin:12px 0}
   .empty{color:var(--mut);text-align:center;padding:24px}
   .screenWrap{display:flex;justify-content:center}
-  #scr{width:100%;max-width:360px;height:auto;border-radius:18px;border:2px solid var(--line);background:#000;cursor:crosshair;touch-action:none;display:none}
+  #scr,#scrCanvas{width:100%;max-width:360px;height:auto;border-radius:18px;border:2px solid var(--line);background:#000;cursor:crosshair;touch-action:none;display:none}
 </style>
 </head>
 <body>
@@ -97,9 +97,14 @@ const String connectHtml = r'''<!doctype html>
         <div class="bar" style="margin-bottom:10px">
           <button id="scrStart" onclick="startScreen()">▶ Start screen</button>
           <button class="ghost" onclick="stopScreen()">■ Stop</button>
+          <label class="ghost" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;gap:6px">
+            <input type="checkbox" id="hqToggle" style="width:auto"> High quality (beta)</label>
         </div>
         <div id="scrHint" class="warn">Tap <b>Start screen</b>, then on your phone tap <b>Start now</b> on the capture prompt. First time, also enable the <b>NMT accessibility service</b> so taps and typing work.</div>
-        <div class="screenWrap"><img id="scr" alt="phone screen"></div>
+        <div class="screenWrap" id="scrWrap">
+          <img id="scr" alt="phone screen">
+          <canvas id="scrCanvas"></canvas>
+        </div>
         <div class="bar" style="justify-content:center;margin-top:10px">
           <button class="ghost" onclick="press('back')">◀ Back</button>
           <button class="ghost" onclick="press('home')">● Home</button>
@@ -188,39 +193,117 @@ function tab(name){
 }
 
 // ----- Screen control -----
-var scrOn=false;
+var scrOn=false, ws=null, dec=null, decConfigured=false;
+function activeMedia(){ var c=$('scrCanvas'); return (c.style.display!=='none')? c : $('scr'); }
+
 async function startScreen(){
-  try{ await api('/api/screen/start',{method:'POST'}); }catch(e){}
+  await stopScreenQuiet();
+  var wantHQ=$('hqToggle').checked;
+  if(wantHQ && !('VideoDecoder' in window)){
+    $('scrHint').style.display='block';
+    $('scrHint').innerHTML='This browser has no WebCodecs, so using standard quality. For HQ use the latest Chrome or Edge on your PC.';
+    wantHQ=false; $('hqToggle').checked=false;
+  }
+  if(wantHQ) startHQ(); else { try{ await api('/api/screen/start',{method:'POST'}); }catch(e){} startMJPEG(); }
+}
+function startMJPEG(){
   var scr=$('scr');
   scr.src='/api/screen?t='+encodeURIComponent(token)+'&_='+Date.now();
-  scr.style.display='block';
-  scrOn=true;
-  $('scrHint').style.display='none';
+  scr.style.display='block'; $('scrCanvas').style.display='none';
+  scrOn=true; $('scrHint').style.display='none';
+}
+async function stopScreenQuiet(){
+  try{ if(ws) ws.close(); }catch(e){} ws=null;
+  try{ if(dec && dec.state!=='closed') dec.close(); }catch(e){} dec=null; decConfigured=false;
+  var scr=$('scr'); scr.src='';
+  try{ await api('/api/screen/stop',{method:'POST'}); }catch(e){}
 }
 async function stopScreen(){
-  try{ await api('/api/screen/stop',{method:'POST'}); }catch(e){}
-  var scr=$('scr'); scr.src=''; scr.style.display='none'; scrOn=false;
-  $('scrHint').style.display='block';
+  await stopScreenQuiet();
+  $('scr').style.display='none'; $('scrCanvas').style.display='none';
+  scrOn=false; $('scrHint').style.display='block';
 }
+function fallbackMJPEG(){
+  try{ if(ws) ws.close(); }catch(e){} ws=null;
+  try{ if(dec && dec.state!=='closed') dec.close(); }catch(e){} dec=null; decConfigured=false;
+  $('hqToggle').checked=false;
+  api('/api/screen/start',{method:'POST'}).catch(function(){}).then(startMJPEG);
+}
+
+// ----- High quality: H.264 over WebSocket + WebCodecs -----
+function startHQ(){
+  var canvas=$('scrCanvas'); var cx=canvas.getContext('2d');
+  $('scr').style.display='none'; canvas.style.display='block';
+  scrOn=true; $('scrHint').style.display='none'; decConfigured=false;
+  dec=new VideoDecoder({
+    output:function(frame){ canvas.width=frame.displayWidth; canvas.height=frame.displayHeight; cx.drawImage(frame,0,0,canvas.width,canvas.height); frame.close(); },
+    error:function(e){ console.log('decoder',e); fallbackMJPEG(); }
+  });
+  var proto=location.protocol==='https:'?'wss://':'ws://';
+  ws=new WebSocket(proto+location.host+'/ws/screen?t='+encodeURIComponent(token));
+  ws.binaryType='arraybuffer';
+  ws.onmessage=function(ev){ try{ handlePacket(new Uint8Array(ev.data)); }catch(e){ console.log(e); } };
+  ws.onerror=function(){ fallbackMJPEG(); };
+}
+function splitNals(d){
+  var starts=[],i=0;
+  while(i+3<d.length){
+    if(d[i]===0&&d[i+1]===0&&d[i+2]===1){ starts.push({s:i+3,sc:3}); i+=3; }
+    else if(d[i]===0&&d[i+1]===0&&d[i+2]===0&&d[i+3]===1){ starts.push({s:i+4,sc:4}); i+=4; }
+    else i++;
+  }
+  var nals=[];
+  for(var k=0;k<starts.length;k++){ var st=starts[k].s; var en=(k+1<starts.length)? starts[k+1].s-starts[k+1].sc : d.length; if(en>st) nals.push(d.subarray(st,en)); }
+  return nals;
+}
+function hx(x){ return ('0'+(x&255).toString(16)).slice(-2); }
+function buildAvcc(sps,pps){
+  var arr=[1,sps[1],sps[2],sps[3],0xff,0xe1,(sps.length>>>8)&255,sps.length&255];
+  var i; for(i=0;i<sps.length;i++) arr.push(sps[i]);
+  arr.push(1,(pps.length>>>8)&255,pps.length&255);
+  for(i=0;i<pps.length;i++) arr.push(pps[i]);
+  return new Uint8Array(arr);
+}
+function handlePacket(buf){
+  var key=buf[0]===1; var data=buf.subarray(1);
+  var nals=splitNals(data);
+  if(!decConfigured){
+    if(!key) return;
+    var sps=null,pps=null;
+    nals.forEach(function(n){ var ty=n[0]&0x1f; if(ty===7)sps=n; else if(ty===8)pps=n; });
+    if(!sps||!pps) return;
+    try{
+      dec.configure({codec:'avc1.'+hx(sps[1])+hx(sps[2])+hx(sps[3]), description:buildAvcc(sps,pps), optimizeForLatency:true});
+      decConfigured=true;
+    }catch(e){ console.log('configure',e); fallbackMJPEG(); return; }
+  }
+  var parts=[],total=0;
+  nals.forEach(function(n){ var ty=n[0]&0x1f; if(ty===7||ty===8) return; var b=new Uint8Array(4+n.length); b[0]=(n.length>>>24)&255;b[1]=(n.length>>>16)&255;b[2]=(n.length>>>8)&255;b[3]=n.length&255; b.set(n,4); parts.push(b); total+=b.length; });
+  if(!total) return;
+  var sample=new Uint8Array(total),off=0; parts.forEach(function(p){ sample.set(p,off); off+=p.length; });
+  try{ dec.decode(new EncodedVideoChunk({type:key?'key':'delta', timestamp:(performance.now()*1000)|0, data:sample})); }
+  catch(e){ console.log('decode',e); }
+}
+
 async function input(obj){
   try{ await api('/api/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(obj)}); }catch(e){}
 }
 function press(name){ input({type:'press',name:name}); }
 function sendText(){ var b=$('typeBox'); if(b.value){ input({type:'text',text:b.value}); b.value=''; } }
 (function(){
-  var scr=$('scr'); var down=null;
-  function pos(e){ var r=scr.getBoundingClientRect();
+  var wrap=$('scrWrap'); var down=null;
+  function pos(e){ var r=activeMedia().getBoundingClientRect();
     return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)), y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height)), t:Date.now()}; }
-  scr.addEventListener('mousedown',function(e){ down=pos(e); e.preventDefault(); });
-  scr.addEventListener('mouseup',function(e){
+  wrap.addEventListener('mousedown',function(e){ if(!scrOn) return; down=pos(e); e.preventDefault(); });
+  wrap.addEventListener('mouseup',function(e){
     if(!down) return; var u=pos(e);
     var dist=Math.hypot(u.x-down.x,u.y-down.y), dt=u.t-down.t;
     if(dist<0.025 && dt<400) input({type:'tap',x:u.x,y:u.y});
     else input({type:'swipe',x1:down.x,y1:down.y,x2:u.x,y2:u.y,ms:Math.min(700,Math.max(80,dt))});
     down=null;
   });
-  scr.addEventListener('mouseleave',function(){ down=null; });
-  scr.addEventListener('wheel',function(e){ e.preventDefault();
+  wrap.addEventListener('mouseleave',function(){ down=null; });
+  wrap.addEventListener('wheel',function(e){ if(!scrOn) return; e.preventDefault();
     var dir=e.deltaY>0?-1:1;
     input({type:'swipe',x1:0.5,y1:0.5,x2:0.5,y2:Math.min(1,Math.max(0,0.5+dir*0.32)),ms:180});
   },{passive:false});

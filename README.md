@@ -28,6 +28,13 @@ From the computer you can:
 Open it from: Settings → Connect to PC, the home long‑press menu, the Windows Start
 menu, the search bar ("pc"/"connect"), or type `connect` in the Linux terminal.
 
+**Live screen + control:** the Screen tab mirrors your phone and turns mouse/keyboard
+into taps, swipes, scrolling and typing (via the accessibility service), so you can run
+WhatsApp, Instagram or the dialer from the PC. Default view is a light MJPEG stream;
+tick **High quality (beta)** for an H.264/WebCodecs stream (needs a recent Chrome/Edge;
+falls back to MJPEG automatically). While Connect is on, the launcher keeps the process
+alive in the background and keeps the screen awake so the mirror doesn't black out.
+
 **Security:** binds to your LAN only; every request needs a token obtained with the
 6‑digit PIN shown on the phone; auth is rate‑limited (locks for a minute after 5 wrong
 tries); nothing is exposed until you start it. Use it only on Wi‑Fi you trust and turn

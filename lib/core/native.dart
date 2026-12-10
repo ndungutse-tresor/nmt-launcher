@@ -6,6 +6,11 @@ import 'models.dart';
 /// Talks to the Kotlin side (MainActivity.kt) over the "nmt/launcher" channel.
 class Native {
   static const MethodChannel _ch = MethodChannel('nmt/launcher');
+  static const EventChannel _video = EventChannel('nmt/video');
+
+  /// Stream of H.264 packets: {'key': bool, 'data': Uint8List}.
+  static Stream<Map> videoStream() =>
+      _video.receiveBroadcastStream().map((e) => e as Map);
 
   static VoidCallback? onAppsChanged;
   static VoidCallback? onHomePressed;
@@ -143,8 +148,12 @@ class Native {
   // ---------- Screen control ----------
 
   static Future<bool> screenStatus() => _bool('screenStatus');
-  static Future<bool> startScreen() => _bool('startScreen');
+  static Future<bool> startScreen({bool h264 = false}) =>
+      _bool('startScreen', {'h264': h264});
   static Future<bool> stopScreen() => _bool('stopScreen');
+  static Future<bool> keepAwake(bool on) => _bool('keepAwake', {'on': on});
+  static Future<bool> connectKeepAlive(bool on) =>
+      _bool('connectKeepAlive', {'on': on});
 
   static Future<Uint8List?> getFrame() async {
     try {

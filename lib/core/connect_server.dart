@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -32,6 +33,9 @@ class ConnectServer extends ChangeNotifier {
   final List<String> log = [];
   int connectedClients = 0;
 
+  StreamController<Map>? _videoCtrl;
+  StreamSubscription<Map>? _videoSub;
+
   bool get running => _server != null;
   String get url => ip == null ? '' : 'http://$ip:$port';
 
@@ -61,6 +65,9 @@ class ConnectServer extends ChangeNotifier {
       return false;
     }
     _server!.listen(_handle, onError: (e) => _logLine('error: $e'));
+    // Keep the process alive in the background and the screen awake while connected.
+    await Native.connectKeepAlive(true);
+    await Native.keepAwake(true);
     _logLine('Started — open $url on your PC');
     notifyListeners();
     return true;
@@ -73,8 +80,61 @@ class ConnectServer extends ChangeNotifier {
     _server = null;
     _tokens.clear();
     connectedClients = 0;
+    await _videoSub?.cancel();
+    _videoSub = null;
+    await _videoCtrl?.close();
+    _videoCtrl = null;
+    await Native.stopScreen();
+    await Native.keepAwake(false);
+    await Native.connectKeepAlive(false);
     _logLine('Stopped');
     notifyListeners();
+  }
+
+  void _ensureVideo() {
+    if (_videoCtrl != null) return;
+    _videoCtrl = StreamController<Map>.broadcast();
+    _videoSub = Native.videoStream().listen(
+      (e) => _videoCtrl?.add(e),
+      onError: (_) {},
+    );
+  }
+
+  Future<void> _videoSocket(HttpRequest req) async {
+    final t = req.uri.queryParameters['t'] ?? '';
+    if (t.isEmpty || !_tokens.contains(t)) {
+      req.response.statusCode = 401;
+      await req.response.close();
+      return;
+    }
+    if (!WebSocketTransformer.isUpgradeRequest(req)) {
+      req.response.statusCode = 400;
+      await req.response.close();
+      return;
+    }
+    WebSocket ws;
+    try {
+      ws = await WebSocketTransformer.upgrade(req);
+    } catch (_) {
+      return;
+    }
+    _ensureVideo();
+    if (!await Native.screenStatus()) {
+      await Native.startScreen(h264: true);
+    }
+    _logLine('PC opened the high-quality screen');
+    final sub = _videoCtrl!.stream.listen((pkt) {
+      try {
+        final data = pkt['data'];
+        if (data is Uint8List) {
+          final framed = Uint8List(data.length + 1);
+          framed[0] = pkt['key'] == true ? 1 : 0;
+          framed.setRange(1, framed.length, data);
+          ws.add(framed);
+        }
+      } catch (_) {}
+    });
+    ws.listen((_) {}, onDone: () => sub.cancel(), onError: (_) => sub.cancel());
   }
 
   Future<void> refreshIp() async {
@@ -141,6 +201,10 @@ class ConnectServer extends ChangeNotifier {
   // ---------- routing ----------
 
   Future<void> _handle(HttpRequest req) async {
+    if (req.uri.path == '/ws/screen') {
+      await _videoSocket(req);
+      return;
+    }
     final res = req.response;
     res.headers.set('Access-Control-Allow-Origin', '*');
     res.headers.set('Access-Control-Allow-Headers', '*');

@@ -30,6 +30,7 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
@@ -50,6 +51,8 @@ class MainActivity : FlutterFragmentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var packageReceiver: BroadcastReceiver? = null
     private var pendingPermission: MethodChannel.Result? = null
+    private var videoSink: EventChannel.EventSink? = null
+    private var pendingH264 = false
 
     // Transparent Flutter view so the real phone wallpaper can show behind the launcher.
     override fun getBackgroundMode(): BackgroundMode = BackgroundMode.transparent
@@ -58,6 +61,24 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
         channel = ch
+
+        // Stream H.264 packets from the screen encoder to Dart (NMT Connect HQ mode).
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "nmt/video")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    videoSink = events
+                    ScreenCaptureService.onPacket = { data, key ->
+                        mainHandler.post {
+                            videoSink?.success(mapOf("key" to key, "data" to data))
+                        }
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    ScreenCaptureService.onPacket = null
+                    videoSink = null
+                }
+            })
         ch.setMethodCallHandler { call, result ->
             try {
                 val pkg = call.argument<String>("package") ?: ""
@@ -113,7 +134,16 @@ class MainActivity : FlutterFragmentActivity() {
                     "ring" -> result.success(ring())
                     "stopRing" -> result.success(stopRing())
                     "screenStatus" -> result.success(ScreenCaptureService.running)
-                    "startScreen" -> result.success(startScreen())
+                    "startScreen" -> result.success(startScreen(call.argument<Boolean>("h264") ?: false))
+                    "keepAwake" -> {
+                        setKeepAwake(call.argument<Boolean>("on") ?: false)
+                        result.success(true)
+                    }
+                    "connectKeepAlive" -> {
+                        if (call.argument<Boolean>("on") == true) ConnectService.start(this)
+                        else ConnectService.stop(this)
+                        result.success(true)
+                    }
                     "stopScreen" -> {
                         ScreenCaptureService.stop(this)
                         result.success(true)
@@ -181,12 +211,20 @@ class MainActivity : FlutterFragmentActivity() {
 
     // ---------- NMT Connect screen control ----------
 
-    private fun startScreen(): Boolean = try {
+    private fun startScreen(useH264: Boolean): Boolean = try {
+        pendingH264 = useH264
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(mpm.createScreenCaptureIntent(), SCREEN_REQ)
         true
     } catch (e: Exception) {
         false
+    }
+
+    private fun setKeepAwake(on: Boolean) {
+        mainHandler.post {
+            if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     private fun injectTap(call: MethodCall): Boolean {
@@ -210,7 +248,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == SCREEN_REQ && resultCode == RESULT_OK && data != null) {
-            ScreenCaptureService.start(this, resultCode, data)
+            ScreenCaptureService.start(this, resultCode, data, pendingH264)
         }
     }
 
