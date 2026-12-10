@@ -6,6 +6,7 @@ import '../core/native.dart';
 import '../core/state.dart';
 import '../widgets/auth.dart';
 import '../widgets/common.dart';
+import 'connect_screen.dart';
 import 'focus_screen.dart';
 import 'screen_time.dart';
 import 'settings_screen.dart';
@@ -19,6 +20,9 @@ void openScreenTime(BuildContext context) => Navigator.of(context)
 
 void openFocus(BuildContext context) => Navigator.of(context)
     .push(MaterialPageRoute(builder: (_) => const FocusScreen()));
+
+void openConnect(BuildContext context) => Navigator.of(context)
+    .push(MaterialPageRoute(builder: (_) => const ConnectScreen()));
 
 Future<void> openVault(BuildContext context) async {
   if (await unlock(context) && context.mounted) {
@@ -161,6 +165,8 @@ Future<void> showHomeMenu(BuildContext context) {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           item(Icons.swap_horiz_rounded, t('switchMode'),
               () => showModeSwitcher(context)),
+          item(Icons.computer_rounded, t('connectTitle'),
+              () => openConnect(context)),
           item(Icons.wallpaper_rounded, t('wallpaper'),
               () => openNmtSettings(context)),
           item(Icons.settings_rounded, t('nmtSettings'),

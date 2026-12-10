@@ -120,4 +120,23 @@ class Native {
       return [];
     }
   }
+
+  // ---------- NMT Connect ----------
+
+  static Future<List<Map<String, String>>> storageRoots() async {
+    try {
+      final raw = await _ch.invokeMethod<List<dynamic>>('storageRoots');
+      return (raw ?? [])
+          .whereType<Map>()
+          .map((m) => {'label': '${m['label']}', 'path': '${m['path']}'})
+          .toList();
+    } catch (e) {
+      return [];
+    }
+  }
+
+  static Future<bool> allFilesStatus() => _bool('allFilesStatus');
+  static Future<bool> requestAllFiles() => _bool('requestAllFiles');
+  static Future<bool> ring() => _bool('ring');
+  static Future<bool> stopRing() => _bool('stopRing');
 }

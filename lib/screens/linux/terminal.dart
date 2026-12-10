@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/calc.dart';
+import '../../core/connect_server.dart';
 import '../../core/i18n.dart';
 import '../../core/models.dart';
 import '../../core/native.dart';
@@ -43,6 +44,7 @@ const _commands = <String, String>{
   'theme': 'theme dark | theme light',
   'lang': 'lang en | lang rw',
   'settings': 'NMT settings (also: screentime, vault, notes)',
+  'connect': 'access this phone from your PC (connect | connect stop)',
   'wifi': 'Wi‑Fi settings (also: bluetooth, display)',
   'lock': 'lock the screen',
   'info': 'app info → info chrome',
@@ -339,6 +341,29 @@ class _LinuxTerminalState extends State<LinuxTerminal> {
         return;
       case 'settings':
         openNmtSettings(context);
+        return;
+      case 'connect':
+      case 'pc':
+        if (arg == 'stop' || arg == 'off') {
+          await connect.stop();
+          _print('NMT Connect stopped', _green);
+        } else if (connect.running) {
+          _print('NMT Connect is ON', _green);
+          _print('  URL: ${connect.url.isEmpty ? "(no Wi-Fi)" : connect.url}', _white);
+          _print('  PIN: ${connect.pin}', _yellow);
+          _print("  open that URL in your PC browser. 'connect stop' to turn off.", _grey);
+        } else {
+          _print('Starting NMT Connect…', _green);
+          final ok = await connect.start();
+          if (ok) {
+            _print('  URL: ${connect.url.isEmpty ? "(no Wi-Fi)" : connect.url}', _white);
+            _print('  PIN: ${connect.pin}', _yellow);
+            _print('  open that URL in your PC browser.', _grey);
+          } else {
+            _print('  could not start the server', _red);
+          }
+          openConnect(context);
+        }
         return;
       case 'screentime':
         openScreenTime(context);

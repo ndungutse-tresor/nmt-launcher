@@ -13,6 +13,27 @@ Pick a mode on first launch and switch any time (Settings, the Start menu, or `m
 | **Windows** | Desktop icons (My device, Settings, Notes + your apps) · sticky note · taskbar with Start button, pinned apps, Wi‑Fi/battery tray, clock · Start menu (search, pinned, all apps, recommended, quick actions, user bar) · Quick settings panel · calendar panel |
 | **Linux** | Top bar (Activities, clock, system menu) · left dock with running indicator · Activities overview with search · a working terminal: `help`, `ls`, `open whatsapp`, `neofetch`, `todo add …`, `momo`, `calc 15000*12`, `mode phone`, `sudo` 😄, Tab-completion and ↑ history |
 
+## NMT Connect — open your phone from your PC
+
+The launcher runs a small, PIN-protected web server on the phone. On the same Wi‑Fi,
+open the link in any PC browser and type the PIN — no app needed on the PC.
+
+From the computer you can:
+- Browse, **download and upload** files (needs All‑files access, granted in-app)
+- See your installed apps and **open one on the phone**
+- **Copy text** between phone and PC (clipboard both ways)
+- See device info and battery
+- **Ring the phone** to find it
+
+Open it from: Settings → Connect to PC, the home long‑press menu, the Windows Start
+menu, the search bar ("pc"/"connect"), or type `connect` in the Linux terminal.
+
+**Security:** binds to your LAN only; every request needs a token obtained with the
+6‑digit PIN shown on the phone; auth is rate‑limited (locks for a minute after 5 wrong
+tries); nothing is exposed until you start it. Use it only on Wi‑Fi you trust and turn
+it off when done. It stops when you toggle it off or leave Wi‑Fi. (Keeping the launcher
+in the foreground keeps it alive; a background foreground-service is a v2 idea.)
+
 ## Features in every mode
 
 - Universal search: apps, contacts, calculator, Android settings, NMT tools, USSD codes, web

@@ -373,6 +373,15 @@ class _SettingsScreenState extends State<SettingsScreen>
               onTap: () => openFocus(context),
             ),
 
+            // ---------- Connect to PC ----------
+            _section(t('connectTitle')),
+            ListTile(
+              leading: const Icon(Icons.computer),
+              title: Text(t('connectToPc')),
+              subtitle: Text(t('connectSettingsSub')),
+              onTap: () => openConnect(context),
+            ),
+
             // ---------- Widgets ----------
             _section(t('widgets')),
             ListTile(

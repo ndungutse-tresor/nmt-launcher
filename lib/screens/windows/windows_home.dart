@@ -529,6 +529,10 @@ class _StartMenuState extends State<_StartMenu> {
               widget.onClose();
               showDeviceInfo(context);
             }),
+            _Pill(Icons.computer, t('connectTitle'), () {
+              widget.onClose();
+              openConnect(context);
+            }),
           ]),
           if (rec.isNotEmpty) ...[
             const SizedBox(height: 14),

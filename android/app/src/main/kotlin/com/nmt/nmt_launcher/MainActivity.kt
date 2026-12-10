@@ -31,6 +31,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Calendar
 import java.util.concurrent.Executors
 
@@ -104,6 +105,11 @@ class MainActivity : FlutterFragmentActivity() {
                             requestPermissions(arrayOf(p), PERMISSION_CODE)
                         }
                     }
+                    "storageRoots" -> result.success(storageRoots())
+                    "allFilesStatus" -> result.success(allFilesStatus())
+                    "requestAllFiles" -> result.success(requestAllFiles())
+                    "ring" -> result.success(ring())
+                    "stopRing" -> result.success(stopRing())
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) {
@@ -151,6 +157,83 @@ class MainActivity : FlutterFragmentActivity() {
     private fun launchApp(pkg: String): Boolean {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         return startSafe(i)
+    }
+
+    // ---------- NMT Connect (PC access over Wi-Fi) ----------
+
+    /** Accessible storage roots: internal shared storage plus any SD card. */
+    private fun storageRoots(): List<Map<String, Any?>> {
+        val out = ArrayList<Map<String, Any?>>()
+        val primary = Environment.getExternalStorageDirectory()
+        if (primary != null) {
+            out.add(mapOf("label" to "Internal storage", "path" to primary.absolutePath))
+        }
+        try {
+            for (d in getExternalFilesDirs(null)) {
+                if (d == null) continue
+                val p = d.absolutePath
+                val idx = p.indexOf("/Android/")
+                if (idx > 0) {
+                    val root = p.substring(0, idx)
+                    if ((primary == null || !root.startsWith(primary.absolutePath)) &&
+                        out.none { it["path"] == root }) {
+                        out.add(mapOf("label" to "SD card", "path" to root))
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        val dl = File(primary, "Download")
+        if (dl.exists()) out.add(mapOf("label" to "Downloads", "path" to dl.absolutePath))
+        val dcim = File(primary, "DCIM")
+        if (dcim.exists()) out.add(mapOf("label" to "Camera (DCIM)", "path" to dcim.absolutePath))
+        return out
+    }
+
+    private fun allFilesStatus(): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+
+    private fun requestAllFiles(): Boolean {
+        return if (Build.VERSION.SDK_INT >= 30) {
+            startSafe(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName"))) ||
+                startSafe(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        } else {
+            if (Build.VERSION.SDK_INT >= 23) {
+                requestPermissions(
+                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE), 4078)
+            }
+            true
+        }
+    }
+
+    private var ringtone: android.media.Ringtone? = null
+
+    private fun ring(): Boolean = try {
+        val uri = android.media.RingtoneManager
+            .getActualDefaultRingtoneUri(this, android.media.RingtoneManager.TYPE_ALARM)
+            ?: android.media.RingtoneManager
+                .getActualDefaultRingtoneUri(this, android.media.RingtoneManager.TYPE_RINGTONE)
+        ringtone?.stop()
+        ringtone = android.media.RingtoneManager.getRingtone(this, uri)
+        ringtone?.play()
+        val vib = getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        val pattern = longArrayOf(0, 500, 300, 500, 300, 500)
+        if (Build.VERSION.SDK_INT >= 26) {
+            vib?.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1))
+        } else {
+            @Suppress("DEPRECATION") vib?.vibrate(pattern, -1)
+        }
+        mainHandler.postDelayed({ ringtone?.stop() }, 6000)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun stopRing(): Boolean {
+        ringtone?.stop()
+        return true
     }
 
     private fun startSafe(i: Intent): Boolean = try {

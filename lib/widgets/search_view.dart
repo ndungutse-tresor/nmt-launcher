@@ -72,6 +72,8 @@ final _internal = <_Internal>[
       (c) => showNotesSheet(c)),
   _Internal('switchMode', Icons.swap_horiz, ['mode', 'windows', 'linux', 'phone', 'switch'],
       (c) => showModeSwitcher(c)),
+  _Internal('connectTitle', Icons.computer, ['pc', 'computer', 'connect', 'desktop', 'remote', 'wifi', 'mudasobwa'],
+      openConnect),
   _Internal('hiddenApps', Icons.visibility_off_outlined, ['hidden', 'vault', 'private', 'zihishe'],
       (c) => openVault(c)),
 ];
