@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -29,6 +30,7 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -110,6 +112,24 @@ class MainActivity : FlutterFragmentActivity() {
                     "requestAllFiles" -> result.success(requestAllFiles())
                     "ring" -> result.success(ring())
                     "stopRing" -> result.success(stopRing())
+                    "screenStatus" -> result.success(ScreenCaptureService.running)
+                    "startScreen" -> result.success(startScreen())
+                    "stopScreen" -> {
+                        ScreenCaptureService.stop(this)
+                        result.success(true)
+                    }
+                    "getFrame" -> result.success(ScreenCaptureService.latestJpeg)
+                    "screenSize" -> {
+                        val m = resources.displayMetrics
+                        result.success(mapOf("w" to m.widthPixels, "h" to m.heightPixels))
+                    }
+                    "tap" -> result.success(injectTap(call))
+                    "swipe" -> result.success(injectSwipe(call))
+                    "press" -> result.success(
+                        NmtAccessibilityService.globalAction(call.argument<String>("name") ?: ""))
+                    "typeText" -> result.success(
+                        NmtAccessibilityService.typeText(call.argument<String>("text") ?: ""))
+                    "backspace" -> result.success(NmtAccessibilityService.backspace())
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) {
@@ -157,6 +177,41 @@ class MainActivity : FlutterFragmentActivity() {
     private fun launchApp(pkg: String): Boolean {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         return startSafe(i)
+    }
+
+    // ---------- NMT Connect screen control ----------
+
+    private fun startScreen(): Boolean = try {
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(mpm.createScreenCaptureIntent(), SCREEN_REQ)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun injectTap(call: MethodCall): Boolean {
+        val m = resources.displayMetrics
+        val x = (call.argument<Double>("x") ?: 0.0) * m.widthPixels
+        val y = (call.argument<Double>("y") ?: 0.0) * m.heightPixels
+        return NmtAccessibilityService.tap(x.toFloat(), y.toFloat())
+    }
+
+    private fun injectSwipe(call: MethodCall): Boolean {
+        val m = resources.displayMetrics
+        val x1 = (call.argument<Double>("x1") ?: 0.0) * m.widthPixels
+        val y1 = (call.argument<Double>("y1") ?: 0.0) * m.heightPixels
+        val x2 = (call.argument<Double>("x2") ?: 0.0) * m.widthPixels
+        val y2 = (call.argument<Double>("y2") ?: 0.0) * m.heightPixels
+        val ms = call.argument<Int>("ms") ?: 200
+        return NmtAccessibilityService.swipe(
+            x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), ms)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == SCREEN_REQ && resultCode == RESULT_OK && data != null) {
+            ScreenCaptureService.start(this, resultCode, data)
+        }
     }
 
     // ---------- NMT Connect (PC access over Wi-Fi) ----------
@@ -431,5 +486,6 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private const val PERMISSION_CODE = 4077
+        private const val SCREEN_REQ = 5001
     }
 }

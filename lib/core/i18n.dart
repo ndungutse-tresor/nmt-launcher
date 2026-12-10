@@ -55,7 +55,11 @@ const Map<String, String> _en = {
   'connectWarning':
       'Only use this on Wi-Fi you trust (home, not public). Anyone with the link AND the PIN can access your phone while this is on. Turn it off when you\'re done.',
   'connectFeatures': 'From your PC you can:',
+  'featScreen': 'See your live screen and control it (tap, swipe, type)',
   'featFiles': 'Browse, download and upload files',
+  'a11yControlOff': 'Turn on control',
+  'a11yControlOffSub': 'Enable the NMT accessibility service to tap and type from your PC',
+  'enable': 'Enable',
   'featApps': 'See your apps and open one on the phone',
   'featClipboard': 'Copy text between phone and PC',
   'featDevice': 'See device info and battery',
@@ -279,7 +283,11 @@ const Map<String, String> _rw = {
   'connectWarning':
       'Koresha ibi gusa kuri Wi-Fi wizeye (mu rugo, atari ahaboneka). Umuntu wese ufite link na PIN ashobora kugera kuri telefone igihe ibi bikora. Bizimye nurangiza.',
   'connectFeatures': 'Kuri mudasobwa ushobora:',
+  'featScreen': 'Kureba ecran yawe uyigenzure (gukanda, gusunika, kwandika)',
   'featFiles': 'Kureba, gukurura no kohereza dosiye',
+  'a11yControlOff': 'Fungura kugenzura',
+  'a11yControlOffSub': 'Emeza serivisi ya NMT (accessibility) kugira ngo ukande wandike uhereye kuri mudasobwa',
+  'enable': 'Emeza',
   'featApps': 'Kureba porogaramu no gufungura imwe kuri telefone',
   'featClipboard': 'Koporora inyandiko hagati ya telefone na mudasobwa',
   'featDevice': 'Kureba amakuru ya telefone na bateri',

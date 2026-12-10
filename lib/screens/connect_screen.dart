@@ -17,6 +17,7 @@ class ConnectScreen extends StatefulWidget {
 
 class _ConnectScreenState extends State<ConnectScreen> with WidgetsBindingObserver {
   bool _allFiles = true;
+  bool _a11y = true;
 
   @override
   void initState() {
@@ -41,7 +42,13 @@ class _ConnectScreenState extends State<ConnectScreen> with WidgetsBindingObserv
 
   Future<void> _check() async {
     final a = await Native.allFilesStatus();
-    if (mounted) setState(() => _allFiles = a);
+    final acc = await Native.accessibilityOn();
+    if (mounted) {
+      setState(() {
+        _allFiles = a;
+        _a11y = acc;
+      });
+    }
   }
 
   @override
@@ -151,6 +158,25 @@ class _ConnectScreenState extends State<ConnectScreen> with WidgetsBindingObserv
                 ),
               ],
 
+              // Accessibility (needed for remote control: taps + typing)
+              if (!_a11y)
+                Card(
+                  color: cs.errorContainer,
+                  child: ListTile(
+                    leading: Icon(Icons.touch_app_outlined,
+                        color: cs.onErrorContainer),
+                    title: Text(t('a11yControlOff'),
+                        style: TextStyle(color: cs.onErrorContainer)),
+                    subtitle: Text(t('a11yControlOffSub'),
+                        style: TextStyle(color: cs.onErrorContainer)),
+                    trailing: FilledButton(
+                      onPressed: () => Native.openSettings(
+                          'android.settings.ACCESSIBILITY_SETTINGS'),
+                      child: Text(t('enable')),
+                    ),
+                  ),
+                ),
+
               // File access
               if (!_allFiles)
                 Card(
@@ -213,6 +239,7 @@ class _ConnectScreenState extends State<ConnectScreen> with WidgetsBindingObserv
                       Text(t('connectFeatures'),
                           style: const TextStyle(fontWeight: FontWeight.w600)),
                       const SizedBox(height: 8),
+                      _feat(Icons.screen_share_outlined, t('featScreen')),
                       _feat(Icons.insert_drive_file_outlined, t('featFiles')),
                       _feat(Icons.apps, t('featApps')),
                       _feat(Icons.content_paste, t('featClipboard')),

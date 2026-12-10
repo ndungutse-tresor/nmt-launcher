@@ -55,6 +55,8 @@ const String connectHtml = r'''<!doctype html>
   .bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .warn{background:#2a2033;border:1px solid #4a3a5a;color:#d9c9ef;border-radius:10px;padding:10px 12px;font-size:13px;margin:12px 0}
   .empty{color:var(--mut);text-align:center;padding:24px}
+  .screenWrap{display:flex;justify-content:center}
+  #scr{width:100%;max-width:360px;height:auto;border-radius:18px;border:2px solid var(--line);background:#000;cursor:crosshair;touch-action:none;display:none}
 </style>
 </head>
 <body>
@@ -82,14 +84,39 @@ const String connectHtml = r'''<!doctype html>
     <button class="ghost" onclick="logout()">Disconnect</button>
   </header>
   <nav>
-    <button class="on" data-tab="device" onclick="tab('device')">Device</button>
+    <button class="on" data-tab="screen" onclick="tab('screen')">Screen</button>
+    <button data-tab="device" onclick="tab('device')">Device</button>
     <button data-tab="files" onclick="tab('files')">Files</button>
     <button data-tab="apps" onclick="tab('apps')">Apps</button>
     <button data-tab="clip" onclick="tab('clip')">Clipboard</button>
     <button data-tab="notes" onclick="tab('notes')">Notes</button>
   </nav>
   <div class="wrap">
-    <section id="s-device" class="on"><div class="card" id="deviceCard"></div>
+    <section id="s-screen" class="on">
+      <div class="card">
+        <div class="bar" style="margin-bottom:10px">
+          <button id="scrStart" onclick="startScreen()">▶ Start screen</button>
+          <button class="ghost" onclick="stopScreen()">■ Stop</button>
+        </div>
+        <div id="scrHint" class="warn">Tap <b>Start screen</b>, then on your phone tap <b>Start now</b> on the capture prompt. First time, also enable the <b>NMT accessibility service</b> so taps and typing work.</div>
+        <div class="screenWrap"><img id="scr" alt="phone screen"></div>
+        <div class="bar" style="justify-content:center;margin-top:10px">
+          <button class="ghost" onclick="press('back')">◀ Back</button>
+          <button class="ghost" onclick="press('home')">● Home</button>
+          <button class="ghost" onclick="press('recents')">▦ Recents</button>
+          <button class="ghost" onclick="press('notifications')">🔔</button>
+        </div>
+        <div class="bar" style="margin-top:10px">
+          <input id="typeBox" placeholder="Type text, then Send to the focused field">
+        </div>
+        <div class="bar">
+          <button onclick="sendText()">Send text</button>
+          <button class="ghost" onclick="input({type:'backspace'})">⌫ Backspace</button>
+        </div>
+        <p style="color:var(--mut);font-size:12px;margin:10px 0 0">Click = tap · drag = swipe · mouse wheel = scroll. Open the dialer, WhatsApp or Instagram on the screen and use them from here.</p>
+      </div>
+    </section>
+    <section id="s-device"><div class="card" id="deviceCard"></div>
       <div class="bar"><button class="ghost" onclick="ring()">🔔 Ring phone</button></div>
     </section>
     <section id="s-files">
@@ -149,15 +176,56 @@ function logout(){ token=''; sessionStorage.removeItem('nmt'); $('app').hidden=t
 
 function showApp(){ $('login').style.display='none'; $('app').hidden=false; loadDevice(); startBatt(); }
 function tab(name){
-  ['device','files','apps','clip','notes'].forEach(function(t){
+  ['screen','device','files','apps','clip','notes'].forEach(function(t){
     $('s-'+t).classList.toggle('on', t===name);
     document.querySelector('nav button[data-tab="'+t+'"]').classList.toggle('on', t===name);
   });
+  if(name==='device') loadDevice();
   if(name==='files' && !$('fileList').innerHTML) loadFiles('');
   if(name==='apps' && !$('appGrid').innerHTML) loadApps();
   if(name==='clip') clipGet();
   if(name==='notes') loadNotes();
 }
+
+// ----- Screen control -----
+var scrOn=false;
+async function startScreen(){
+  try{ await api('/api/screen/start',{method:'POST'}); }catch(e){}
+  var scr=$('scr');
+  scr.src='/api/screen?t='+encodeURIComponent(token)+'&_='+Date.now();
+  scr.style.display='block';
+  scrOn=true;
+  $('scrHint').style.display='none';
+}
+async function stopScreen(){
+  try{ await api('/api/screen/stop',{method:'POST'}); }catch(e){}
+  var scr=$('scr'); scr.src=''; scr.style.display='none'; scrOn=false;
+  $('scrHint').style.display='block';
+}
+async function input(obj){
+  try{ await api('/api/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(obj)}); }catch(e){}
+}
+function press(name){ input({type:'press',name:name}); }
+function sendText(){ var b=$('typeBox'); if(b.value){ input({type:'text',text:b.value}); b.value=''; } }
+(function(){
+  var scr=$('scr'); var down=null;
+  function pos(e){ var r=scr.getBoundingClientRect();
+    return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)), y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height)), t:Date.now()}; }
+  scr.addEventListener('mousedown',function(e){ down=pos(e); e.preventDefault(); });
+  scr.addEventListener('mouseup',function(e){
+    if(!down) return; var u=pos(e);
+    var dist=Math.hypot(u.x-down.x,u.y-down.y), dt=u.t-down.t;
+    if(dist<0.025 && dt<400) input({type:'tap',x:u.x,y:u.y});
+    else input({type:'swipe',x1:down.x,y1:down.y,x2:u.x,y2:u.y,ms:Math.min(700,Math.max(80,dt))});
+    down=null;
+  });
+  scr.addEventListener('mouseleave',function(){ down=null; });
+  scr.addEventListener('wheel',function(e){ e.preventDefault();
+    var dir=e.deltaY>0?-1:1;
+    input({type:'swipe',x1:0.5,y1:0.5,x2:0.5,y2:Math.min(1,Math.max(0,0.5+dir*0.32)),ms:180});
+  },{passive:false});
+  $('typeBox').addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); sendText(); } });
+})();
 
 async function loadDevice(){
   try{

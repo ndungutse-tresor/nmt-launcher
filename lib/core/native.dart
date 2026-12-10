@@ -139,4 +139,26 @@ class Native {
   static Future<bool> requestAllFiles() => _bool('requestAllFiles');
   static Future<bool> ring() => _bool('ring');
   static Future<bool> stopRing() => _bool('stopRing');
+
+  // ---------- Screen control ----------
+
+  static Future<bool> screenStatus() => _bool('screenStatus');
+  static Future<bool> startScreen() => _bool('startScreen');
+  static Future<bool> stopScreen() => _bool('stopScreen');
+
+  static Future<Uint8List?> getFrame() async {
+    try {
+      return await _ch.invokeMethod<Uint8List>('getFrame');
+    } catch (e) {
+      return null;
+    }
+  }
+
+  static Future<bool> tap(double x, double y) => _bool('tap', {'x': x, 'y': y});
+  static Future<bool> swipe(
+          double x1, double y1, double x2, double y2, int ms) =>
+      _bool('swipe', {'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'ms': ms});
+  static Future<bool> press(String name) => _bool('press', {'name': name});
+  static Future<bool> typeText(String text) => _bool('typeText', {'text': text});
+  static Future<bool> backspace() => _bool('backspace');
 }

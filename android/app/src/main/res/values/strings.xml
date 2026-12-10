@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_desc">NMT Launcher uses this only to lock your screen when you double-tap the home screen. It does not read anything on your screen.</string>
+    <string name="accessibility_desc">NMT Launcher uses this to lock the screen on a double-tap, and — when you turn on NMT Connect — to let you tap, swipe and type on this phone from your own PC. It is not used to read or collect your content.</string>
 </resources>

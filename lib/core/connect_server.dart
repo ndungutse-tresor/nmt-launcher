@@ -182,6 +182,19 @@ class ConnectServer extends ChangeNotifier {
         case '/api/ring':
           await Native.ring();
           return _json(res, {'ok': true});
+        case '/api/screen':
+          return _screenStream(res);
+        case '/api/screen/start':
+          await Native.startScreen();
+          _logLine('Screen share requested (allow on phone)');
+          return _json(res, {'ok': true});
+        case '/api/screen/stop':
+          await Native.stopScreen();
+          return _json(res, {'ok': true});
+        case '/api/screen/status':
+          return _json(res, {'running': await Native.screenStatus()});
+        case '/api/input':
+          return _input(req, res);
         default:
           res.statusCode = 404;
           return _json(res, {'error': 'not found'});
@@ -393,6 +406,64 @@ class ConnectServer extends ChangeNotifier {
     }
     final d = await Clipboard.getData('text/plain');
     return _json(res, {'text': d?.text ?? ''});
+  }
+
+  // MJPEG stream: browsers render multipart/x-mixed-replace in an <img>.
+  Future<void> _screenStream(HttpResponse res) async {
+    res.statusCode = 200;
+    res.headers.set('Content-Type', 'multipart/x-mixed-replace; boundary=nmtframe');
+    res.headers.set('Cache-Control', 'no-cache');
+    res.headers.set('Connection', 'close');
+    res.bufferOutput = false;
+    try {
+      while (running) {
+        final frame = await Native.getFrame();
+        if (frame != null && frame.isNotEmpty) {
+          res.add(utf8.encode(
+              '--nmtframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n'));
+          res.add(frame);
+          res.add(utf8.encode('\r\n'));
+          await res.flush();
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 90));
+      }
+    } catch (_) {
+      // PC closed the stream
+    }
+    try {
+      await res.close();
+    } catch (_) {}
+  }
+
+  Future<void> _input(HttpRequest req, HttpResponse res) async {
+    final body = await utf8.decoder.bind(req).join();
+    Map m;
+    try {
+      m = jsonDecode(body) as Map;
+    } catch (_) {
+      res.statusCode = 400;
+      return _json(res, {'error': 'bad input'});
+    }
+    double d(Object? v) => v is num ? v.toDouble() : 0.0;
+    switch ('${m['type']}') {
+      case 'tap':
+        await Native.tap(d(m['x']), d(m['y']));
+        break;
+      case 'swipe':
+        await Native.swipe(d(m['x1']), d(m['y1']), d(m['x2']), d(m['y2']),
+            (m['ms'] is num) ? (m['ms'] as num).toInt() : 200);
+        break;
+      case 'press':
+        await Native.press('${m['name']}');
+        break;
+      case 'text':
+        await Native.typeText('${m['text']}');
+        break;
+      case 'backspace':
+        await Native.backspace();
+        break;
+    }
+    return _json(res, {'ok': true});
   }
 
   Future<void> _notes(HttpResponse res) async {
