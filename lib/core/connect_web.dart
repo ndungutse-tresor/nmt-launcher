@@ -56,7 +56,7 @@ const String connectHtml = r'''<!doctype html>
   .warn{background:#2a2033;border:1px solid #4a3a5a;color:#d9c9ef;border-radius:10px;padding:10px 12px;font-size:13px;margin:12px 0}
   .empty{color:var(--mut);text-align:center;padding:24px}
   .screenWrap{display:flex;justify-content:center}
-  #scr,#scrCanvas{width:100%;max-width:360px;height:auto;border-radius:18px;border:2px solid var(--line);background:#000;cursor:crosshair;touch-action:none;display:none}
+  #scr,#scrCanvas{width:100%;max-width:360px;height:auto;border-radius:18px;border:2px solid var(--line);background:#000;cursor:pointer;touch-action:none;display:none}
 </style>
 </head>
 <body>
@@ -99,6 +99,10 @@ const String connectHtml = r'''<!doctype html>
           <button class="ghost" onclick="stopScreen()">■ Stop</button>
           <label class="ghost" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;gap:6px">
             <input type="checkbox" id="hqToggle" style="width:auto"> High quality (beta)</label>
+          <label class="ghost" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;gap:6px">
+            <input type="checkbox" id="sndToggle" style="width:auto"> Sound to PC (beta)</label>
+          <label class="ghost" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;gap:6px">
+            <input type="checkbox" id="dimToggle" style="width:auto" onchange="toggleDim(this.checked)"> Dim phone (save battery)</label>
         </div>
         <div id="scrHint" class="warn">Tap <b>Start screen</b>, then on your phone tap <b>Start now</b> on the capture prompt. First time, also enable the <b>NMT accessibility service</b> so taps and typing work.</div>
         <div class="screenWrap" id="scrWrap">
@@ -199,12 +203,18 @@ function activeMedia(){ var c=$('scrCanvas'); return (c.style.display!=='none')?
 async function startScreen(){
   await stopScreenQuiet();
   var wantHQ=$('hqToggle').checked;
+  var wantSnd=$('sndToggle').checked;
   if(wantHQ && !('VideoDecoder' in window)){
     $('scrHint').style.display='block';
     $('scrHint').innerHTML='This browser has no WebCodecs, so using standard quality. For HQ use the latest Chrome or Edge on your PC.';
     wantHQ=false; $('hqToggle').checked=false;
   }
-  if(wantHQ) startHQ(); else { try{ await api('/api/screen/start',{method:'POST'}); }catch(e){} startMJPEG(); }
+  if(wantHQ){ startHQ(wantSnd); }
+  else {
+    try{ await api('/api/screen/start?audio='+(wantSnd?1:0),{method:'POST'}); }catch(e){}
+    startMJPEG();
+    if(wantSnd) setTimeout(startAudio, 900);
+  }
 }
 function startMJPEG(){
   var scr=$('scr');
@@ -213,6 +223,7 @@ function startMJPEG(){
   scrOn=true; $('scrHint').style.display='none';
 }
 async function stopScreenQuiet(){
+  stopAudio();
   try{ if(ws) ws.close(); }catch(e){} ws=null;
   try{ if(dec && dec.state!=='closed') dec.close(); }catch(e){} dec=null; decConfigured=false;
   var scr=$('scr'); scr.src='';
@@ -231,7 +242,7 @@ function fallbackMJPEG(){
 }
 
 // ----- High quality: H.264 over WebSocket + WebCodecs -----
-function startHQ(){
+function startHQ(wantSnd){
   var canvas=$('scrCanvas'); var cx=canvas.getContext('2d');
   $('scr').style.display='none'; canvas.style.display='block';
   scrOn=true; $('scrHint').style.display='none'; decConfigured=false;
@@ -240,10 +251,44 @@ function startHQ(){
     error:function(e){ console.log('decoder',e); fallbackMJPEG(); }
   });
   var proto=location.protocol==='https:'?'wss://':'ws://';
-  ws=new WebSocket(proto+location.host+'/ws/screen?t='+encodeURIComponent(token));
+  ws=new WebSocket(proto+location.host+'/ws/screen?t='+encodeURIComponent(token)+(wantSnd?'&audio=1':''));
   ws.binaryType='arraybuffer';
   ws.onmessage=function(ev){ try{ handlePacket(new Uint8Array(ev.data)); }catch(e){ console.log(e); } };
   ws.onerror=function(){ fallbackMJPEG(); };
+  if(wantSnd) setTimeout(startAudio, 1200);
+}
+
+// ----- Audio: phone playback -> PC (Web Audio) -----
+var audioCtx=null, audioWs=null, playTime=0;
+function startAudio(){
+  var AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC){ return; }
+  try{ audioCtx=new AC({sampleRate:48000}); }catch(e){ audioCtx=new AC(); }
+  if(audioCtx.state==='suspended') audioCtx.resume();
+  playTime=audioCtx.currentTime+0.15;
+  var proto=location.protocol==='https:'?'wss://':'ws://';
+  audioWs=new WebSocket(proto+location.host+'/ws/audio?t='+encodeURIComponent(token));
+  audioWs.binaryType='arraybuffer';
+  audioWs.onmessage=function(ev){ try{ playPcm(new Int16Array(ev.data)); }catch(e){} };
+}
+function playPcm(int16){
+  if(!audioCtx || !int16.length) return;
+  var f32=new Float32Array(int16.length);
+  for(var i=0;i<int16.length;i++){ f32[i]=int16[i]/32768; }
+  var buf=audioCtx.createBuffer(1, f32.length, 48000);
+  buf.getChannelData(0).set(f32);
+  var src=audioCtx.createBufferSource(); src.buffer=buf; src.connect(audioCtx.destination);
+  var now=audioCtx.currentTime;
+  if(playTime < now) playTime=now+0.05;
+  src.start(playTime); playTime+=buf.duration;
+}
+function stopAudio(){
+  try{ if(audioWs) audioWs.close(); }catch(e){} audioWs=null;
+  try{ if(audioCtx) audioCtx.close(); }catch(e){} audioCtx=null;
+}
+
+async function toggleDim(on){
+  try{ await api('/api/screen/dim?on='+(on?1:0),{method:'POST'}); }catch(e){}
 }
 function splitNals(d){
   var starts=[],i=0;

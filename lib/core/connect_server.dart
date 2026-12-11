@@ -35,6 +35,8 @@ class ConnectServer extends ChangeNotifier {
 
   StreamController<Map>? _videoCtrl;
   StreamSubscription<Map>? _videoSub;
+  StreamController<Uint8List>? _audioCtrl;
+  StreamSubscription<Uint8List>? _audioSub;
 
   bool get running => _server != null;
   String get url => ip == null ? '' : 'http://$ip:$port';
@@ -84,6 +86,10 @@ class ConnectServer extends ChangeNotifier {
     _videoSub = null;
     await _videoCtrl?.close();
     _videoCtrl = null;
+    await _audioSub?.cancel();
+    _audioSub = null;
+    await _audioCtrl?.close();
+    _audioCtrl = null;
     await Native.stopScreen();
     await Native.keepAwake(false);
     await Native.connectKeepAlive(false);
@@ -118,9 +124,10 @@ class ConnectServer extends ChangeNotifier {
     } catch (_) {
       return;
     }
+    final wantAudio = req.uri.queryParameters['audio'] == '1';
     _ensureVideo();
     if (!await Native.screenStatus()) {
-      await Native.startScreen(h264: true);
+      await Native.startScreen(h264: true, audio: wantAudio);
     }
     _logLine('PC opened the high-quality screen');
     final sub = _videoCtrl!.stream.listen((pkt) {
@@ -132,6 +139,43 @@ class ConnectServer extends ChangeNotifier {
           framed.setRange(1, framed.length, data);
           ws.add(framed);
         }
+      } catch (_) {}
+    });
+    ws.listen((_) {}, onDone: () => sub.cancel(), onError: (_) => sub.cancel());
+  }
+
+  void _ensureAudio() {
+    if (_audioCtrl != null) return;
+    _audioCtrl = StreamController<Uint8List>.broadcast();
+    _audioSub = Native.audioStream().listen(
+      (e) => _audioCtrl?.add(e),
+      onError: (_) {},
+    );
+  }
+
+  Future<void> _audioSocket(HttpRequest req) async {
+    final t = req.uri.queryParameters['t'] ?? '';
+    if (t.isEmpty || !_tokens.contains(t)) {
+      req.response.statusCode = 401;
+      await req.response.close();
+      return;
+    }
+    if (!WebSocketTransformer.isUpgradeRequest(req)) {
+      req.response.statusCode = 400;
+      await req.response.close();
+      return;
+    }
+    WebSocket ws;
+    try {
+      ws = await WebSocketTransformer.upgrade(req);
+    } catch (_) {
+      return;
+    }
+    _ensureAudio();
+    _logLine('PC opened phone audio');
+    final sub = _audioCtrl!.stream.listen((pcm) {
+      try {
+        if (pcm.isNotEmpty) ws.add(pcm);
       } catch (_) {}
     });
     ws.listen((_) {}, onDone: () => sub.cancel(), onError: (_) => sub.cancel());
@@ -205,6 +249,10 @@ class ConnectServer extends ChangeNotifier {
       await _videoSocket(req);
       return;
     }
+    if (req.uri.path == '/ws/audio') {
+      await _audioSocket(req);
+      return;
+    }
     final res = req.response;
     res.headers.set('Access-Control-Allow-Origin', '*');
     res.headers.set('Access-Control-Allow-Headers', '*');
@@ -249,12 +297,17 @@ class ConnectServer extends ChangeNotifier {
         case '/api/screen':
           return _screenStream(res);
         case '/api/screen/start':
-          await Native.startScreen();
+          final wantAudio = req.uri.queryParameters['audio'] == '1';
+          await Native.startScreen(h264: false, audio: wantAudio);
           _logLine('Screen share requested (allow on phone)');
           return _json(res, {'ok': true});
         case '/api/screen/stop':
           await Native.stopScreen();
           return _json(res, {'ok': true});
+        case '/api/screen/dim':
+          final on = req.uri.queryParameters['on'] == '1';
+          final ok = await Native.setDim(on);
+          return _json(res, {'ok': ok});
         case '/api/screen/status':
           return _json(res, {'running': await Native.screenStatus()});
         case '/api/input':

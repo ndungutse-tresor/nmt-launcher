@@ -6,11 +6,16 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -46,11 +51,16 @@ class ScreenCaptureService : Service() {
     private var outH = 0
     private var lastTs = 0L
     private var h264 = false
+    private var audio = false
+    private var audioRecord: AudioRecord? = null
+    private var audioThread: Thread? = null
 
     companion object {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         const val EXTRA_H264 = "h264"
+        const val EXTRA_AUDIO = "audio"
+        const val SAMPLE_RATE = 48000
         private const val CHANNEL = "nmt_screen"
         private const val NOTIF_ID = 7788
         private const val MAX_DIM = 900
@@ -63,13 +73,17 @@ class ScreenCaptureService : Service() {
         /** Set by MainActivity to forward H.264 packets to the EventChannel. */
         @Volatile var onPacket: ((ByteArray, Boolean) -> Unit)? = null
 
+        /** Set by MainActivity to forward captured PCM audio to the EventChannel. */
+        @Volatile var onAudio: ((ByteArray) -> Unit)? = null
+
         @Volatile private var csd: ByteArray? = null
 
-        fun start(ctx: Context, resultCode: Int, data: Intent, useH264: Boolean) {
+        fun start(ctx: Context, resultCode: Int, data: Intent, useH264: Boolean, useAudio: Boolean) {
             val i = Intent(ctx, ScreenCaptureService::class.java)
                 .putExtra(EXTRA_CODE, resultCode)
                 .putExtra(EXTRA_DATA, data)
                 .putExtra(EXTRA_H264, useH264)
+                .putExtra(EXTRA_AUDIO, useAudio)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
@@ -82,9 +96,10 @@ class ScreenCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) { stopSelf(); return START_NOT_STICKY }
+        h264 = intent.getBooleanExtra(EXTRA_H264, false)
+        audio = intent.getBooleanExtra(EXTRA_AUDIO, false) && micGranted()
         startInForeground()
         val code = intent.getIntExtra(EXTRA_CODE, 0)
-        h264 = intent.getBooleanExtra(EXTRA_H264, false)
         @Suppress("DEPRECATION")
         val data: Intent? = intent.getParcelableExtra(EXTRA_DATA)
         if (code == 0 || data == null) { stopSelf(); return START_NOT_STICKY }
@@ -112,11 +127,20 @@ class ScreenCaptureService : Service() {
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            if (audio && Build.VERSION.SDK_INT >= 30) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            startForeground(NOTIF_ID, notif, type)
         } else {
             startForeground(NOTIF_ID, notif)
         }
     }
+
+    private fun micGranted(): Boolean =
+        Build.VERSION.SDK_INT < 23 ||
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun beginCapture(resultCode: Int, data: Intent) {
         val metrics = resources.displayMetrics
@@ -145,6 +169,61 @@ class ScreenCaptureService : Service() {
             surface, null, handler)
 
         running = true
+
+        if (audio && Build.VERSION.SDK_INT >= 29) {
+            try {
+                setupAudio(mp)
+            } catch (e: Exception) {
+                // audio is best-effort; never let it break the screen mirror
+            }
+        }
+    }
+
+    // ---------- Audio (playback capture, API 29+) ----------
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun setupAudio(mp: MediaProjection) {
+        if (Build.VERSION.SDK_INT < 29 || !micGranted()) return
+        val config = AudioPlaybackCaptureConfiguration.Builder(mp)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build()
+        val fmt = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .build()
+        val minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val rec = AudioRecord.Builder()
+            .setAudioFormat(fmt)
+            .setBufferSizeInBytes(maxOf(minBuf * 2, 8192))
+            .setAudioPlaybackCaptureConfig(config)
+            .build()
+        rec.startRecording()
+        audioRecord = rec
+        audioThread = Thread {
+            val buf = ByteArray(3840) // ~20ms mono @48k 16-bit
+            while (running && audio) {
+                val n = try { rec.read(buf, 0, buf.size) } catch (e: Exception) { -1 }
+                if (n > 0) {
+                    val out = if (n == buf.size) buf.copyOf() else buf.copyOf(n)
+                    onAudio?.invoke(out)
+                } else if (n < 0) {
+                    break
+                }
+            }
+        }.also { it.start() }
+    }
+
+    private fun stopAudio() {
+        audio = false
+        try { audioRecord?.stop() } catch (_: Exception) {}
+        try { audioRecord?.release() } catch (_: Exception) {}
+        audioRecord = null
+        try { audioThread?.join(200) } catch (_: Exception) {}
+        audioThread = null
     }
 
     // ---------- JPEG ----------
@@ -241,6 +320,7 @@ class ScreenCaptureService : Service() {
 
     private fun cleanup() {
         running = false
+        stopAudio()
         latestJpeg = null
         csd = null
         try { vdisplay?.release() } catch (_: Exception) {}

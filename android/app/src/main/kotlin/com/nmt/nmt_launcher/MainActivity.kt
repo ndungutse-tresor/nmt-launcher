@@ -52,7 +52,9 @@ class MainActivity : FlutterFragmentActivity() {
     private var packageReceiver: BroadcastReceiver? = null
     private var pendingPermission: MethodChannel.Result? = null
     private var videoSink: EventChannel.EventSink? = null
+    private var audioSink: EventChannel.EventSink? = null
     private var pendingH264 = false
+    private var pendingAudio = false
 
     // Transparent Flutter view so the real phone wallpaper can show behind the launcher.
     override fun getBackgroundMode(): BackgroundMode = BackgroundMode.transparent
@@ -77,6 +79,22 @@ class MainActivity : FlutterFragmentActivity() {
                 override fun onCancel(arguments: Any?) {
                     ScreenCaptureService.onPacket = null
                     videoSink = null
+                }
+            })
+
+        // Stream captured PCM audio to Dart (NMT Connect "Sound to PC").
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "nmt/audio")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    audioSink = events
+                    ScreenCaptureService.onAudio = { pcm ->
+                        mainHandler.post { audioSink?.success(pcm) }
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    ScreenCaptureService.onAudio = null
+                    audioSink = null
                 }
             })
         ch.setMethodCallHandler { call, result ->
@@ -134,7 +152,13 @@ class MainActivity : FlutterFragmentActivity() {
                     "ring" -> result.success(ring())
                     "stopRing" -> result.success(stopRing())
                     "screenStatus" -> result.success(ScreenCaptureService.running)
-                    "startScreen" -> result.success(startScreen(call.argument<Boolean>("h264") ?: false))
+                    "startScreen" -> result.success(startScreen(
+                        call.argument<Boolean>("h264") ?: false,
+                        call.argument<Boolean>("audio") ?: false))
+                    "setDim" -> result.success(setDim(call.argument<Boolean>("on") ?: false))
+                    "canWriteSettings" -> result.success(
+                        Build.VERSION.SDK_INT < 23 || Settings.System.canWrite(this))
+                    "requestWriteSettings" -> result.success(requestWriteSettings())
                     "keepAwake" -> {
                         setKeepAwake(call.argument<Boolean>("on") ?: false)
                         result.success(true)
@@ -247,13 +271,58 @@ class MainActivity : FlutterFragmentActivity() {
 
     // ---------- NMT Connect screen control ----------
 
-    private fun startScreen(useH264: Boolean): Boolean = try {
+    private fun startScreen(useH264: Boolean, useAudio: Boolean): Boolean = try {
         pendingH264 = useH264
+        pendingAudio = useAudio
+        if (useAudio && Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4079)
+        }
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(mpm.createScreenCaptureIntent(), SCREEN_REQ)
         true
     } catch (e: Exception) {
         false
+    }
+
+    private fun requestWriteSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < 23 || Settings.System.canWrite(this)) return true
+        return startSafe(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+            Uri.parse("package:$packageName")))
+    }
+
+    private var savedBrightness = -1
+    private var savedBrightnessMode = -1
+
+    private fun setDim(on: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.System.canWrite(this)) {
+            requestWriteSettings()
+            return false
+        }
+        return try {
+            val cr = contentResolver
+            if (on) {
+                if (savedBrightness < 0) {
+                    savedBrightness = Settings.System.getInt(
+                        cr, Settings.System.SCREEN_BRIGHTNESS, 120)
+                    savedBrightnessMode = Settings.System.getInt(
+                        cr, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
+                }
+                Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, 0)
+            } else {
+                if (savedBrightness >= 0) {
+                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, savedBrightness)
+                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, savedBrightnessMode)
+                    savedBrightness = -1
+                }
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun setKeepAwake(on: Boolean) {
@@ -284,7 +353,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == SCREEN_REQ && resultCode == RESULT_OK && data != null) {
-            ScreenCaptureService.start(this, resultCode, data, pendingH264)
+            ScreenCaptureService.start(this, resultCode, data, pendingH264, pendingAudio)
         }
     }
 

@@ -8,9 +8,16 @@ class Native {
   static const MethodChannel _ch = MethodChannel('nmt/launcher');
   static const EventChannel _video = EventChannel('nmt/video');
 
+  static const EventChannel _audio = EventChannel('nmt/audio');
+
   /// Stream of H.264 packets: {'key': bool, 'data': Uint8List}.
   static Stream<Map> videoStream() =>
       _video.receiveBroadcastStream().map((e) => e as Map);
+
+  /// Stream of raw PCM audio chunks (mono, 48kHz, 16-bit).
+  static Stream<Uint8List> audioStream() => _audio
+      .receiveBroadcastStream()
+      .map((e) => e is Uint8List ? e : Uint8List(0));
 
   static VoidCallback? onAppsChanged;
   static VoidCallback? onHomePressed;
@@ -148,9 +155,12 @@ class Native {
   // ---------- Screen control ----------
 
   static Future<bool> screenStatus() => _bool('screenStatus');
-  static Future<bool> startScreen({bool h264 = false}) =>
-      _bool('startScreen', {'h264': h264});
+  static Future<bool> startScreen({bool h264 = false, bool audio = false}) =>
+      _bool('startScreen', {'h264': h264, 'audio': audio});
   static Future<bool> stopScreen() => _bool('stopScreen');
+  static Future<bool> setDim(bool on) => _bool('setDim', {'on': on});
+  static Future<bool> canWriteSettings() => _bool('canWriteSettings');
+  static Future<bool> requestWriteSettings() => _bool('requestWriteSettings');
   static Future<bool> keepAwake(bool on) => _bool('keepAwake', {'on': on});
   static Future<bool> connectKeepAlive(bool on) =>
       _bool('connectKeepAlive', {'on': on});
