@@ -196,4 +196,27 @@ class Native {
   static Future<bool> press(String name) => _bool('press', {'name': name});
   static Future<bool> typeText(String text) => _bool('typeText', {'text': text});
   static Future<bool> backspace() => _bool('backspace');
+  static Future<bool> enter() => _bool('enter');
+
+  // ---------- Notifications & calls ----------
+
+  static Future<List<Map<String, dynamic>>> notifications() async {
+    try {
+      final raw = await _ch.invokeMethod<List<dynamic>>('notifications');
+      return (raw ?? [])
+          .whereType<Map>()
+          .map((m) => m.map((k, v) => MapEntry('$k', v)))
+          .toList();
+    } catch (e) {
+      return [];
+    }
+  }
+
+  static Future<bool> notifAccess() => _bool('notifAccess');
+  static Future<bool> requestNotifAccess() => _bool('requestNotifAccess');
+  static Future<bool> dialNumber(String number) =>
+      _bool('dialNumber', {'number': number});
+  static Future<bool> answerCall() => _bool('answerCall');
+  static Future<bool> endCall() => _bool('endCall');
+  static Future<bool> speaker(bool on) => _bool('speaker', {'on': on});
 }

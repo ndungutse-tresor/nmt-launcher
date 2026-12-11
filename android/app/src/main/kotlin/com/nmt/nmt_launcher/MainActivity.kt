@@ -1,6 +1,7 @@
 package com.nmt.nmt_launcher
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
@@ -184,6 +185,16 @@ class MainActivity : FlutterFragmentActivity() {
                     "typeText" -> result.success(
                         NmtAccessibilityService.typeText(call.argument<String>("text") ?: ""))
                     "backspace" -> result.success(NmtAccessibilityService.backspace())
+                    "enter" -> result.success(NmtAccessibilityService.imeEnter())
+                    "notifications" -> result.success(
+                        NmtNotificationService.instance?.snapshot() ?: emptyList<Any?>())
+                    "notifAccess" -> result.success(notifAccess())
+                    "requestNotifAccess" -> result.success(
+                        startSafe(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))
+                    "dialNumber" -> result.success(dial(call.argument<String>("number") ?: ""))
+                    "answerCall" -> result.success(answerCall())
+                    "endCall" -> result.success(endCall())
+                    "speaker" -> result.success(setSpeaker(call.argument<Boolean>("on") ?: false))
                     "appVersion" -> result.success(appVersion())
                     "canInstall" -> result.success(canInstall())
                     "requestInstall" -> result.success(requestInstall())
@@ -235,6 +246,59 @@ class MainActivity : FlutterFragmentActivity() {
     private fun launchApp(pkg: String): Boolean {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         return startSafe(i)
+    }
+
+    // ---------- Notifications & calls (NMT Connect) ----------
+
+    private fun notifAccess(): Boolean {
+        val flat = Settings.Secure.getString(
+            contentResolver, "enabled_notification_listeners") ?: ""
+        return flat.contains(packageName)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun answerCall(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        if (checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS)
+            != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS), 4080)
+            return false
+        }
+        return try {
+            val tm = getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
+            tm.acceptRingingCall()
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun endCall(): Boolean {
+        if (Build.VERSION.SDK_INT < 28) return false
+        if (checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS)
+            != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS), 4080)
+            return false
+        }
+        return try {
+            val tm = getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
+            tm.endCall()
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun setSpeaker(on: Boolean): Boolean {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = on
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     // ---------- In-app updates ----------

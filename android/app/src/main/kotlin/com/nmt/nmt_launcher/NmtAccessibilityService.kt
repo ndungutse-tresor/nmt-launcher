@@ -41,6 +41,7 @@ class NmtAccessibilityService : AccessibilityService() {
         fun globalAction(name: String): Boolean = instance?.doGlobal(name) ?: false
         fun typeText(text: String): Boolean = instance?.doType(text) ?: false
         fun backspace(): Boolean = instance?.doBackspace() ?: false
+        fun imeEnter(): Boolean = instance?.doImeEnter() ?: false
     }
 
     override fun onServiceConnected() {
@@ -111,6 +112,16 @@ class NmtAccessibilityService : AccessibilityService() {
         args.putCharSequence(
             AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, current + text)
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun doImeEnter(): Boolean {
+        val node = focusedEditable() ?: return false
+        return if (Build.VERSION.SDK_INT >= 30) {
+            node.performAction(
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        } else {
+            doType("\n")
+        }
     }
 
     private fun doBackspace(): Boolean {

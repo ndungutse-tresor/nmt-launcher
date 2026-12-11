@@ -55,8 +55,10 @@ const String connectHtml = r'''<!doctype html>
   .bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .warn{background:#2a2033;border:1px solid #4a3a5a;color:#d9c9ef;border-radius:10px;padding:10px 12px;font-size:13px;margin:12px 0}
   .empty{color:var(--mut);text-align:center;padding:24px}
-  .screenWrap{display:flex;justify-content:center}
-  #scr,#scrCanvas{width:100%;max-width:360px;height:auto;border-radius:18px;border:2px solid var(--line);background:#000;cursor:pointer;touch-action:none;display:none}
+  .screenCenter{display:flex;justify-content:center;padding:8px 0}
+  .phone{position:relative;background:#0a0a0f;border:2px solid #2a2f45;border-radius:36px;padding:18px 10px;box-shadow:0 18px 50px rgba(0,0,0,.6)}
+  .phone::before{content:'';position:absolute;top:9px;left:50%;transform:translateX(-50%);width:50px;height:5px;border-radius:3px;background:#2a2f45}
+  #scr,#scrCanvas{display:none;width:280px;max-width:72vw;height:auto;border-radius:22px;background:#000;cursor:pointer;touch-action:none}
 </style>
 </head>
 <body>
@@ -88,6 +90,8 @@ const String connectHtml = r'''<!doctype html>
     <button data-tab="device" onclick="tab('device')">Device</button>
     <button data-tab="files" onclick="tab('files')">Files</button>
     <button data-tab="apps" onclick="tab('apps')">Apps</button>
+    <button data-tab="notifs" onclick="tab('notifs')">Notifs</button>
+    <button data-tab="phone" onclick="tab('phone')">Phone</button>
     <button data-tab="clip" onclick="tab('clip')">Clipboard</button>
     <button data-tab="notes" onclick="tab('notes')">Notes</button>
   </nav>
@@ -105,9 +109,11 @@ const String connectHtml = r'''<!doctype html>
             <input type="checkbox" id="dimToggle" style="width:auto" onchange="toggleDim(this.checked)"> Dim phone (save battery)</label>
         </div>
         <div id="scrHint" class="warn">Tap <b>Start screen</b>, then on your phone tap <b>Start now</b> on the capture prompt. First time, also enable the <b>NMT accessibility service</b> so taps and typing work.</div>
-        <div class="screenWrap" id="scrWrap">
-          <img id="scr" alt="phone screen">
-          <canvas id="scrCanvas"></canvas>
+        <div class="screenCenter">
+          <div class="phone" id="scrWrap">
+            <img id="scr" alt="phone screen">
+            <canvas id="scrCanvas"></canvas>
+          </div>
         </div>
         <div class="bar" style="justify-content:center;margin-top:10px">
           <button class="ghost" onclick="press('back')">◀ Back</button>
@@ -152,6 +158,19 @@ const String connectHtml = r'''<!doctype html>
       </div>
     </section>
     <section id="s-notes"><div class="card" id="notesCard"></div></section>
+    <section id="s-notifs"><div class="card" id="notifCard"></div></section>
+    <section id="s-phone">
+      <div class="card">
+        <input id="dialNum" inputmode="tel" placeholder="Enter number, e.g. +250…">
+        <div class="bar">
+          <button onclick="callDial()">📞 Call</button>
+          <button class="ghost" onclick="callAnswer()">✅ Answer</button>
+          <button class="ghost" onclick="callEnd()">🔴 Hang up</button>
+          <button class="ghost" id="spkBtn" onclick="callSpeaker()">🔊 Speaker: off</button>
+        </div>
+        <p style="color:var(--mut);font-size:12px;margin:10px 0 0">You dial, answer and hang up from here, but the call's voice stays on the phone (Android doesn't let apps route call audio to a PC). Turn Speaker on to talk hands-free near the phone.</p>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -185,16 +204,55 @@ function logout(){ token=''; sessionStorage.removeItem('nmt'); $('app').hidden=t
 
 function showApp(){ $('login').style.display='none'; $('app').hidden=false; loadDevice(); startBatt(); }
 function tab(name){
-  ['screen','device','files','apps','clip','notes'].forEach(function(t){
+  ['screen','device','files','apps','notifs','phone','clip','notes'].forEach(function(t){
     $('s-'+t).classList.toggle('on', t===name);
     document.querySelector('nav button[data-tab="'+t+'"]').classList.toggle('on', t===name);
   });
+  if(name!=='notifs'){ clearInterval(notifTimer); notifTimer=null; }
   if(name==='device') loadDevice();
   if(name==='files' && !$('fileList').innerHTML) loadFiles('');
   if(name==='apps' && !$('appGrid').innerHTML) loadApps();
   if(name==='clip') clipGet();
   if(name==='notes') loadNotes();
+  if(name==='notifs') loadNotifs();
 }
+
+// ----- Live keyboard: type on the phone with your PC keyboard -----
+document.addEventListener('keydown', function(e){
+  if(!scrOn) return;
+  if(!$('s-screen').classList.contains('on')) return;
+  var a=document.activeElement, tag=a?a.tagName:'';
+  if(tag==='INPUT'||tag==='TEXTAREA') return;
+  if(e.ctrlKey||e.metaKey||e.altKey) return;
+  if(e.key==='Backspace'){ input({type:'backspace'}); e.preventDefault(); }
+  else if(e.key==='Enter'){ input({type:'enter'}); e.preventDefault(); }
+  else if(e.key.length===1){ input({type:'text',text:e.key}); e.preventDefault(); }
+});
+
+// ----- Notifications -----
+var notifTimer=null;
+function loadNotifs(){ clearInterval(notifTimer); pollNotifs(); notifTimer=setInterval(pollNotifs, 4000); }
+async function pollNotifs(){
+  try{
+    var j=await (await api('/api/notifications')).json();
+    if(!j.access){
+      $('notifCard').innerHTML='<div class="empty">Notification access is off.<br><br><button onclick="enableNotifs()">Enable on phone</button><br><br>Then come back here.</div>';
+      return;
+    }
+    var items=j.items||[];
+    $('notifCard').innerHTML = items.length ? items.map(function(n){
+      return '<div class="row"><div class="nm"><b>'+esc(n.title||n.package)+'</b><br><span class="meta">'+esc(n.text)+'</span></div><div class="meta">'+ago(n.time)+'</div></div>';
+    }).join('') : '<div class="empty">No notifications right now</div>';
+  }catch(e){}
+}
+async function enableNotifs(){ try{ await api('/api/notifAccess',{method:'POST'}); }catch(e){} }
+
+// ----- Phone / calls -----
+function callDial(){ var n=$('dialNum').value.trim(); if(n) api('/api/call/dial?number='+encodeURIComponent(n),{method:'POST'}); }
+function callAnswer(){ api('/api/call/answer',{method:'POST'}); }
+function callEnd(){ api('/api/call/end',{method:'POST'}); }
+var spk=false;
+function callSpeaker(){ spk=!spk; api('/api/call/speaker?on='+(spk?1:0),{method:'POST'}); $('spkBtn').textContent=spk?'🔊 Speaker: on':'🔊 Speaker: off'; }
 
 // ----- Screen control -----
 var scrOn=false, ws=null, dec=null, decConfigured=false;

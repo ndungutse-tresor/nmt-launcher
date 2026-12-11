@@ -312,6 +312,24 @@ class ConnectServer extends ChangeNotifier {
           return _json(res, {'running': await Native.screenStatus()});
         case '/api/input':
           return _input(req, res);
+        case '/api/notifications':
+          return _json(res, {
+            'access': await Native.notifAccess(),
+            'items': await Native.notifications(),
+          });
+        case '/api/notifAccess':
+          await Native.requestNotifAccess();
+          return _json(res, {'ok': true});
+        case '/api/call/dial':
+          await Native.dialNumber(req.uri.queryParameters['number'] ?? '');
+          return _json(res, {'ok': true});
+        case '/api/call/answer':
+          return _json(res, {'ok': await Native.answerCall()});
+        case '/api/call/end':
+          return _json(res, {'ok': await Native.endCall()});
+        case '/api/call/speaker':
+          return _json(
+              res, {'ok': await Native.speaker(req.uri.queryParameters['on'] == '1')});
         default:
           res.statusCode = 404;
           return _json(res, {'error': 'not found'});
@@ -578,6 +596,9 @@ class ConnectServer extends ChangeNotifier {
         break;
       case 'backspace':
         await Native.backspace();
+        break;
+      case 'enter':
+        await Native.enter();
         break;
     }
     return _json(res, {'ok': true});
