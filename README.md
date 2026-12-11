@@ -161,3 +161,5 @@ android/app/src/main/
 - Theme store
 - Calendar events on the home screen
 - Draggable/resizable windows in Linux and Windows modes
+
+<!-- build trigger: stable signing enabled -->
