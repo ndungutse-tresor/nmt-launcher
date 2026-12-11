@@ -31,6 +31,20 @@ String shortDate(DateTime d) {
 }
 
 const Map<String, String> _en = {
+  'updates': 'Updates',
+  'checkUpdates': 'Check for updates',
+  'upToDate': "You're on the latest version",
+  'updateAvailable': 'Update available',
+  'currentVersion': 'Installed',
+  'latestVersion': 'Latest',
+  'releaseNotes': "What's new",
+  'downloadInstall': 'Download & install',
+  'downloading': 'Downloading…',
+  'updateReady': 'Starting the installer…',
+  'updateReadySub': 'Tap Update/Install when Android asks. Your data is kept.',
+  'githubToken': 'GitHub token',
+  'tokenHint': 'Because the repo is private, paste a GitHub token with read access so the app can fetch updates. Create one at github.com → Settings → Developer settings → Personal access tokens (read-only, this repo). Saved only on this phone.',
+  'saved': 'Saved',
   'connectTitle': 'NMT Connect',
   'connectToPc': 'Connect to PC',
   'connectSettingsSub': 'Open your phone from a browser on your computer',
@@ -259,6 +273,20 @@ const Map<String, String> _en = {
 };
 
 const Map<String, String> _rw = {
+  'updates': 'Ivugurura',
+  'checkUpdates': 'Reba ivugurura',
+  'upToDate': 'Ufite verisiyo nshya kurusha zose',
+  'updateAvailable': 'Hari ivugurura',
+  'currentVersion': 'Iriho',
+  'latestVersion': 'Iheruka',
+  'releaseNotes': 'Ibishya',
+  'downloadInstall': 'Kurura & ushyireho',
+  'downloading': 'Kurura…',
+  'updateReady': 'Gutangiza iyinjizwa…',
+  'updateReadySub': 'Kanda Update/Install Android nibikubaza. Amakuru yawe ntahara.',
+  'githubToken': 'Token ya GitHub',
+  'tokenHint': 'Kubera ko repo ari privé, andika token ya GitHub ifite uburenganzira bwo gusoma kugira ngo porogaramu ibone ivugurura. Yikorera kuri github.com → Settings → Developer settings → Personal access tokens (gusoma gusa, iyi repo). Ibikwa kuri iyi telefone gusa.',
+  'saved': 'Byabitswe',
   'connectTitle': 'NMT Connect',
   'connectToPc': 'Huza na mudasobwa',
   'connectSettingsSub': 'Fungura telefone yawe uyikoresheje kuri mudasobwa',

@@ -36,7 +36,40 @@ jobs:
 
       - run: flutter test
 
-      - run: flutter build apk --release
+      # versionCode = run number, so the in-app updater can compare builds.
+      - name: Build APK
+        run: flutter build apk --release --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }}
+
+      # Re-sign with the stable NMT key (from GitHub Secrets) so updates install
+      # over the old app without uninstalling. If the secrets aren't set yet, the
+      # build still succeeds (debug-signed) — add the secrets for seamless updates.
+      - name: Sign with stable key (if configured)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -z "$KS_B64" ]; then
+            echo "No ANDROID_KEYSTORE_BASE64 secret set — leaving the debug-signed APK."
+            echo "Add the 4 signing secrets in GitHub for updates that install in place."
+            exit 0
+          fi
+          echo "$KS_B64" | base64 -d > nmt-release.jks
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          "$BT/zipalign" -p -f 4 "$APK" aligned.apk
+          "$BT/apksigner" sign \
+            --ks nmt-release.jks \
+            --ks-pass pass:"$KS_PASS" \
+            --ks-key-alias "$KS_ALIAS" \
+            --key-pass pass:"$KEY_PASS" \
+            --out signed.apk aligned.apk
+          "$BT/apksigner" verify --print-certs signed.apk | head -5
+          mv -f signed.apk "$APK"
+          rm -f nmt-release.jks
 
       - uses: actions/upload-artifact@v4
         with:

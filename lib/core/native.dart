@@ -163,6 +163,22 @@ class Native {
     }
   }
 
+  // ---------- Updates ----------
+
+  static Future<Map<String, dynamic>> appVersion() async {
+    try {
+      final r = await _ch.invokeMethod<Map>('appVersion');
+      return r == null ? {} : r.map((k, v) => MapEntry('$k', v));
+    } catch (e) {
+      return {};
+    }
+  }
+
+  static Future<bool> canInstall() => _bool('canInstall');
+  static Future<bool> requestInstall() => _bool('requestInstall');
+  static Future<bool> installApk(String path) =>
+      _bool('installApk', {'path': path});
+
   static Future<bool> tap(double x, double y) => _bool('tap', {'x': x, 'y': y});
   static Future<bool> swipe(
           double x1, double y1, double x2, double y2, int ms) =>

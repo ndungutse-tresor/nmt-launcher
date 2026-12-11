@@ -8,6 +8,7 @@ import '../widgets/auth.dart';
 import '../widgets/common.dart';
 import 'connect_screen.dart';
 import 'focus_screen.dart';
+import 'update_screen.dart';
 import 'screen_time.dart';
 import 'settings_screen.dart';
 import 'vault_screen.dart';
@@ -23,6 +24,9 @@ void openFocus(BuildContext context) => Navigator.of(context)
 
 void openConnect(BuildContext context) => Navigator.of(context)
     .push(MaterialPageRoute(builder: (_) => const ConnectScreen()));
+
+void openUpdate(BuildContext context) => Navigator.of(context)
+    .push(MaterialPageRoute(builder: (_) => const UpdateScreen()));
 
 Future<void> openVault(BuildContext context) async {
   if (await unlock(context) && context.mounted) {
@@ -167,6 +171,8 @@ Future<void> showHomeMenu(BuildContext context) {
               () => showModeSwitcher(context)),
           item(Icons.computer_rounded, t('connectTitle'),
               () => openConnect(context)),
+          item(Icons.system_update_rounded, t('updates'),
+              () => openUpdate(context)),
           item(Icons.wallpaper_rounded, t('wallpaper'),
               () => openNmtSettings(context)),
           item(Icons.settings_rounded, t('nmtSettings'),

@@ -13,6 +13,28 @@ Pick a mode on first launch and switch any time (Settings, the Start menu, or `m
 | **Windows** | Desktop icons (My device, Settings, Notes + your apps) · sticky note · taskbar with Start button, pinned apps, Wi‑Fi/battery tray, clock · Start menu (search, pinned, all apps, recommended, quick actions, user bar) · Quick settings panel · calendar panel |
 | **Linux** | Top bar (Activities, clock, system menu) · left dock with running indicator · Activities overview with search · a working terminal: `help`, `ls`, `open whatsapp`, `neofetch`, `todo add …`, `momo`, `calc 15000*12`, `mode phone`, `sudo` 😄, Tab-completion and ↑ history |
 
+## In-app updates (no uninstall)
+
+Every build is re-signed with one stable key kept in **GitHub Secrets**, so new
+versions install **over** the old app and keep your data. The build number becomes
+the Android versionCode so the app can tell when a newer build exists.
+
+Add these four repo secrets once (GitHub → Settings → Secrets and variables → Actions):
+`ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+Until they're set, builds are debug-signed and can't update in place.
+
+In the app: **Settings → Updates** (or the home long-press menu, search "update",
+or `update` in the Linux terminal). It shows your version, checks GitHub, and offers
+**Download & install**. Because the repo is private, paste a read-only **GitHub token**
+once (stored only on the phone) so the app can reach releases. Allow "install unknown
+apps" when Android asks the first time.
+
+> One-time: the current build on your phone used a throwaway key, so install the next
+> build once as a fresh install. From then on, updates are one tap.
+>
+> Keep the keystore file safe (back it up). If it's ever lost, future builds get a new
+> signature and can't update in place — you'd have to uninstall/reinstall once more.
+
 ## NMT Connect — open your phone from your PC
 
 The launcher runs a small, PIN-protected web server on the phone. On the same Wi‑Fi,

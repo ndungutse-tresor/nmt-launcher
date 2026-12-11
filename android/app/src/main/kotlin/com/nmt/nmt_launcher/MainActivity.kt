@@ -160,6 +160,10 @@ class MainActivity : FlutterFragmentActivity() {
                     "typeText" -> result.success(
                         NmtAccessibilityService.typeText(call.argument<String>("text") ?: ""))
                     "backspace" -> result.success(NmtAccessibilityService.backspace())
+                    "appVersion" -> result.success(appVersion())
+                    "canInstall" -> result.success(canInstall())
+                    "requestInstall" -> result.success(requestInstall())
+                    "installApk" -> result.success(installApk(call.argument<String>("path") ?: ""))
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) {
@@ -206,6 +210,38 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun launchApp(pkg: String): Boolean {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        return startSafe(i)
+    }
+
+    // ---------- In-app updates ----------
+
+    private fun appVersion(): Map<String, Any?> {
+        val pi = packageManager.getPackageInfo(packageName, 0)
+        val code = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode
+        else @Suppress("DEPRECATION") pi.versionCode.toLong()
+        return mapOf("name" to (pi.versionName ?: "1.0"), "code" to code)
+    }
+
+    private fun canInstall(): Boolean =
+        if (Build.VERSION.SDK_INT >= 26) packageManager.canRequestPackageInstalls() else true
+
+    private fun requestInstall(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return true
+        return startSafe(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:$packageName")))
+    }
+
+    private fun installApk(path: String): Boolean {
+        if (path.isEmpty()) return false
+        val file = File(path)
+        if (!file.exists()) return false
+        val uri = if (Build.VERSION.SDK_INT >= 24)
+            androidx.core.content.FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file)
+        else Uri.fromFile(file)
+        val i = Intent(Intent.ACTION_VIEW)
+        i.setDataAndType(uri, "application/vnd.android.package-archive")
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         return startSafe(i)
     }
 

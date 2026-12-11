@@ -74,6 +74,8 @@ final _internal = <_Internal>[
       (c) => showModeSwitcher(c)),
   _Internal('connectTitle', Icons.computer, ['pc', 'computer', 'connect', 'desktop', 'remote', 'wifi', 'mudasobwa'],
       openConnect),
+  _Internal('updates', Icons.system_update, ['update', 'upgrade', 'version', 'github', 'kuvugurura'],
+      openUpdate),
   _Internal('hiddenApps', Icons.visibility_off_outlined, ['hidden', 'vault', 'private', 'zihishe'],
       (c) => openVault(c)),
 ];

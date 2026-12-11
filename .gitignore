@@ -17,6 +17,9 @@ android/**/GeneratedPluginRegistrant.java
 android/app/debug/
 android/app/profile/
 android/app/release/
+
+# NMT release keystore IS committed on purpose (private repo) so every
+# build is signed the same and updates install without uninstalling.
 *.jks
 *.keystore
 key.properties

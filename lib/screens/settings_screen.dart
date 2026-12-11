@@ -9,6 +9,7 @@ import '../core/i18n.dart';
 import '../core/models.dart';
 import '../core/native.dart';
 import '../core/state.dart';
+import '../core/updater.dart';
 import '../widgets/auth.dart';
 import '../widgets/common.dart';
 import '../widgets/extras.dart';
@@ -371,6 +372,23 @@ class _SettingsScreenState extends State<SettingsScreen>
               title: Text(t('focusMode')),
               subtitle: Text(launcher.focusActive ? t('focusOn') : t('focusOff')),
               onTap: () => openFocus(context),
+            ),
+
+            // ---------- Updates ----------
+            _section(t('updates')),
+            ValueListenableBuilder<UpdateInfo?>(
+              valueListenable: Updater.available,
+              builder: (context, info, _) => ListTile(
+                leading: const Icon(Icons.system_update),
+                title: Text(t('updates')),
+                subtitle: Text(info != null
+                    ? '${t('updateAvailable')} · ${info.tag}'
+                    : t('checkUpdates')),
+                trailing: info != null
+                    ? const Icon(Icons.brightness_1, color: Colors.green, size: 12)
+                    : null,
+                onTap: () => openUpdate(context),
+              ),
             ),
 
             // ---------- Connect to PC ----------

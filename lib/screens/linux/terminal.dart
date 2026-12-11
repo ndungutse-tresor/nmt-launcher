@@ -45,6 +45,7 @@ const _commands = <String, String>{
   'lang': 'lang en | lang rw',
   'settings': 'NMT settings (also: screentime, vault, notes)',
   'connect': 'access this phone from your PC (connect | connect stop)',
+  'update': 'check GitHub for a new version and install it',
   'wifi': 'Wi‑Fi settings (also: bluetooth, display)',
   'lock': 'lock the screen',
   'info': 'app info → info chrome',
@@ -341,6 +342,11 @@ class _LinuxTerminalState extends State<LinuxTerminal> {
         return;
       case 'settings':
         openNmtSettings(context);
+        return;
+      case 'update':
+      case 'upgrade':
+        _print('Opening updates…', _green);
+        openUpdate(context);
         return;
       case 'connect':
       case 'pc':

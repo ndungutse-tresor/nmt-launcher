@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'core/models.dart';
 import 'core/state.dart';
+import 'core/updater.dart';
 import 'screens/linux/linux_home.dart';
 import 'screens/mode_picker.dart';
 import 'screens/phone/phone_home.dart';
@@ -20,6 +21,8 @@ Future<void> main() async {
     systemNavigationBarContrastEnforced: false,
   ));
   await launcher.init();
+  // Quietly check GitHub for a newer build (updates the Settings badge).
+  Updater.checkQuietly();
   runApp(const NmtApp());
 }
 
