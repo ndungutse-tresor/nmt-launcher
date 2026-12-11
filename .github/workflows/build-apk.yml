@@ -56,7 +56,13 @@ jobs:
             echo "Add the 4 signing secrets in GitHub for updates that install in place."
             exit 0
           fi
-          echo "$KS_B64" | base64 -d > nmt-release.jks
+          # Strip any whitespace/newlines the value may have picked up when pasted.
+          printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > nmt-release.jks || {
+            echo "Keystore secret could not be decoded. Re-paste ANDROID_KEYSTORE_BASE64"
+            echo "as the full single line from nmt-keystore-base64.txt (no cut-off)."
+            exit 1
+          }
+          echo "Keystore decoded: $(wc -c < nmt-release.jks) bytes (expected ~2642)"
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
           APK=build/app/outputs/flutter-apk/app-release.apk
