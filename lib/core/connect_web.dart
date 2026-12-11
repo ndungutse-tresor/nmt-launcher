@@ -53,7 +53,8 @@ const String connectHtml = r'''<!doctype html>
   .row .meta{color:var(--mut);font-size:12px}
   .crumb{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:8px;font-size:14px;color:var(--mut)}
   .crumb a{cursor:pointer}
-  .appcard{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px;background:var(--card2);border-radius:12px;text-align:center}
+  .appcard{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px;background:var(--card2);border-radius:12px;text-align:center}
+  .appinfo{position:absolute;top:4px;right:4px;width:24px;height:24px;padding:0;border-radius:12px;background:var(--card);color:var(--mut);font-size:13px;line-height:24px}
   .appcard img{width:50px;height:50px;border-radius:12px;background:#0e1120}
   .appcard .n{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
   textarea{width:100%;min-height:150px;font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0e1120;color:var(--fg)}
@@ -151,7 +152,12 @@ const String connectHtml = r'''<!doctype html>
         <div id="fileList"></div>
       </div>
     </section>
-    <section id="s-apps"><div class="card"><div class="grid" id="appGrid"></div></div></section>
+    <section id="s-apps"><div class="card">
+      <div class="bar" style="margin-bottom:10px">
+        <button class="ghost" onclick="openRecents()">▦ Recent apps (swipe to close)</button>
+      </div>
+      <div class="grid" id="appGrid"></div>
+    </div></section>
     <section id="s-clip">
       <div class="card">
         <textarea id="clipBox" placeholder="Clipboard text..."></textarea>
@@ -503,11 +509,13 @@ async function loadApps(){
     var j=await (await api('/api/apps')).json();
     g.innerHTML=(j.apps||[]).map(function(a){
       var ic='/api/icon?t='+encodeURIComponent(token)+'&pkg='+encodeURIComponent(a.package);
-      return '<div class="appcard" onclick="launch(\''+a.package+'\')"><img loading="lazy" src="'+ic+'" onerror="this.style.visibility=\'hidden\'"><div class="n">'+esc(a.name)+'</div></div>';
+      return '<div class="appcard" onclick="launch(\''+a.package+'\')"><button class="appinfo" title="App info / Force stop" onclick="appInfo(\''+a.package+'\',event)">&#9432;</button><img loading="lazy" src="'+ic+'" onerror="this.style.visibility=\'hidden\'"><div class="n">'+esc(a.name)+'</div></div>';
     }).join('');
   }catch(e){ g.innerHTML='<div class="empty">Could not load</div>'; }
 }
 async function launch(pkg){ try{ await api('/api/launch?pkg='+encodeURIComponent(pkg),{method:'POST'}); }catch(e){} }
+function appInfo(pkg,e){ if(e) e.stopPropagation(); try{ api('/api/appinfo?pkg='+encodeURIComponent(pkg),{method:'POST'}); }catch(err){} }
+function openRecents(){ input({type:'press',name:'recents'}); }
 
 async function clipGet(){ try{ var j=await (await api('/api/clipboard')).json(); $('clipBox').value=j.text||''; }catch(e){} }
 async function clipSend(){

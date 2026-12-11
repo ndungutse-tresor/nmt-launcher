@@ -281,6 +281,9 @@ class ConnectServer extends ChangeNotifier {
           return _icon(req, res);
         case '/api/launch':
           return _launch(req, res);
+        case '/api/appinfo':
+          await Native.appInfo(req.uri.queryParameters['pkg'] ?? '');
+          return _json(res, {'ok': true});
         case '/api/files':
           return _files(req, res);
         case '/api/download':
