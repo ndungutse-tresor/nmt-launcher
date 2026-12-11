@@ -652,6 +652,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun permissionFor(name: String?): String? = when (name) {
         "contacts" -> Manifest.permission.READ_CONTACTS
+        "microphone" -> Manifest.permission.RECORD_AUDIO
         "phone" -> Manifest.permission.CALL_PHONE
         else -> null
     }

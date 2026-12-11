@@ -312,6 +312,9 @@ class ConnectServer extends ChangeNotifier {
           return _json(res, {'running': await Native.screenStatus()});
         case '/api/input':
           return _input(req, res);
+        case '/api/audio/request':
+          await Native.requestPermission('microphone');
+          return _json(res, {'ok': true});
         case '/api/notifications':
           return _json(res, {
             'access': await Native.notifAccess(),

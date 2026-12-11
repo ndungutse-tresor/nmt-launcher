@@ -15,7 +15,12 @@ const String connectHtml = r'''<!doctype html>
   button.ghost{background:var(--card2);color:var(--fg);border:1px solid var(--line)}
   button:active{transform:translateY(1px)}
   input{font:inherit;padding:11px 13px;border-radius:10px;border:1px solid var(--line);background:#0e1120;color:var(--fg);width:100%}
-  .wrap{max-width:1000px;margin:0 auto;padding:16px}
+  html,body{height:100%}
+  body{overflow:hidden}
+  #app{height:100vh;display:flex;flex-direction:column}
+  header{flex:0 0 auto}
+  nav{flex:0 0 auto}
+  .wrap{flex:1 1 auto;overflow-y:auto;max-width:1000px;margin:0 auto;padding:12px;width:100%}
   /* Login */
   #login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
   .logo{width:60px;height:60px;border-radius:16px;background:linear-gradient(135deg,#7c4dff,#2f7cf6,#22c55e);display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:900;color:#fff;margin:0 auto 14px}
@@ -58,7 +63,7 @@ const String connectHtml = r'''<!doctype html>
   .screenCenter{display:flex;justify-content:center;padding:8px 0}
   .phone{position:relative;background:#0a0a0f;border:2px solid #2a2f45;border-radius:36px;padding:18px 10px;box-shadow:0 18px 50px rgba(0,0,0,.6)}
   .phone::before{content:'';position:absolute;top:9px;left:50%;transform:translateX(-50%);width:50px;height:5px;border-radius:3px;background:#2a2f45}
-  #scr,#scrCanvas{display:none;width:280px;max-width:72vw;height:auto;border-radius:22px;background:#000;cursor:pointer;touch-action:none}
+  #scr,#scrCanvas{display:none;max-width:300px;max-height:56vh;width:auto;height:auto;border-radius:22px;background:#000;cursor:pointer;touch-action:none}
 </style>
 </head>
 <body>
@@ -104,7 +109,7 @@ const String connectHtml = r'''<!doctype html>
           <label class="ghost" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;gap:6px">
             <input type="checkbox" id="hqToggle" style="width:auto"> High quality (beta)</label>
           <label class="ghost" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;gap:6px">
-            <input type="checkbox" id="sndToggle" style="width:auto"> Sound to PC (beta)</label>
+            <input type="checkbox" id="sndToggle" style="width:auto" onchange="onSndToggle(this.checked)"> Sound to PC (beta)</label>
           <label class="ghost" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;gap:6px">
             <input type="checkbox" id="dimToggle" style="width:auto" onchange="toggleDim(this.checked)"> Dim phone (save battery)</label>
         </div>
@@ -345,8 +350,21 @@ function stopAudio(){
   try{ if(audioCtx) audioCtx.close(); }catch(e){} audioCtx=null;
 }
 
+function onSndToggle(on){
+  if(on){
+    try{ api('/api/audio/request',{method:'POST'}); }catch(e){}
+    $('scrHint').style.display='block';
+    $('scrHint').innerHTML='Sound: allow the <b>microphone</b> prompt on the phone, then tap <b>Start screen</b>. (Captures media/video sound, not calls. Play something to test.)';
+  }
+}
 async function toggleDim(on){
-  try{ await api('/api/screen/dim?on='+(on?1:0),{method:'POST'}); }catch(e){}
+  try{
+    var r=await (await api('/api/screen/dim?on='+(on?1:0),{method:'POST'})).json();
+    if(!r.ok){
+      $('dimToggle').checked=false;
+      alert('To dim the phone, allow "Modify system settings" for NMT Launcher on the phone (a settings page opens), then tick Dim again.');
+    }
+  }catch(e){}
 }
 function splitNals(d){
   var starts=[],i=0;
